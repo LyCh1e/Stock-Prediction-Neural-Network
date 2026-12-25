@@ -452,7 +452,7 @@ impl Engine {
             let tracking_id = queue.tracking_id;
 
             let mut state = self.state.lock().expect("UI thread panicked");
-            let Some(stock) = state.stock(symbol) else {
+            let Some(stock) = state.stock_mut(symbol) else {
                 return;
             };
             // A symbol whose training failed has no network to work with.
@@ -462,10 +462,13 @@ impl Engine {
             }
             let settings = stock.settings;
             let (method, params) = match job {
-                Job::Train => (
-                    "train",
-                    json!({"symbol": symbol, "lookback": settings.lookback, "epochs": settings.epochs}),
-                ),
+                Job::Train => {
+                    stock.status = StockStatus::Training;
+                    (
+                        "train",
+                        json!({"symbol": symbol, "lookback": settings.lookback, "epochs": settings.epochs}),
+                    )
+                }
                 Job::Predict => {
                     state.status = format!("Predicting {symbol}…");
                     ("predict", json!({"symbol": symbol}))
@@ -783,7 +786,21 @@ impl Engine {
             schedule.next_symbol = turn.wrapping_add(1);
         }
 
-        // Automatic jobs only concern trained symbols, and never pile up behind running ones.
+        // Training fails when prices cannot be fetched, so try again once in a while.
+        if predict {
+            let failed: Vec<String> = self
+                .state()
+                .stocks
+                .iter()
+                .filter(|s| matches!(s.status, StockStatus::Error(_)))
+                .map(|s| s.symbol.clone())
+                .collect();
+            for symbol in failed {
+                self.enqueue(&symbol, Job::Train);
+            }
+        }
+
+        // Other automatic jobs only concern trained symbols, and never pile up behind running ones.
         let trained: Vec<String> = self
             .state()
             .stocks
