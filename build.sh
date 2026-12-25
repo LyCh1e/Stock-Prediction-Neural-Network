@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
-# On Windows (Git Bash), the PowerShell script does the same and creates the .exe (and a .zip with -Zip).
+# On Windows (Git Bash), the PowerShell script does the same and creates the .exe.
 if [[ "${OS:-}" == Windows_NT ]]; then
     exec powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 "$@"
 fi

@@ -18,8 +18,7 @@ use eframe::egui::ViewportBuilder;
 fn main() -> eframe::Result {
     let Some(project_dir) = find_project_dir() else {
         console::show_error(&format!(
-            "{} was not found. If the app came as a zip, unzip all of it first, and keep the \
-             program in the same folder as the other files.",
+            "{} was not found. Keep the program in the project folder, next to the other files.",
             worker::SCRIPT
         ));
         std::process::exit(1);
