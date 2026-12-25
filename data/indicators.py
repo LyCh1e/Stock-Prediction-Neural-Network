@@ -29,9 +29,9 @@ class TechnicalIndicators:
         TechnicalIndicators._add_macd(df, data_length)
 
         # Final fill for any remaining NaN values
-        df["rsi"].fillna(50, inplace=True)
-        df["volume_ratio"].fillna(1.0, inplace=True)
-        df["volatility"].fillna(0.01, inplace=True)
+        df["rsi"] = df["rsi"].fillna(50)
+        df["volume_ratio"] = df["volume_ratio"].fillna(1.0)
+        df["volatility"] = df["volatility"].fillna(0.01)
 
         return df
 
@@ -77,7 +77,7 @@ class TechnicalIndicators:
         loss  = (-delta.where(delta < 0, 0)).rolling(window=rsi_period, min_periods=1).mean()
         rs    = gain / (loss + 1e-8)
         df["rsi"] = 100 - (100 / (1 + rs))
-        df["rsi"].fillna(50, inplace=True)
+        df["rsi"] = df["rsi"].fillna(50)
 
     # Add Bollinger Band columns (middle, upper, lower) using rolling std around the short SMA.
     @staticmethod
@@ -92,21 +92,21 @@ class TechnicalIndicators:
     def _add_volume_indicators(df: pd.DataFrame, vol_period: int) -> None:
         df["volume_sma"]   = df["volume"].rolling(window=vol_period, min_periods=1).mean()
         df["volume_ratio"] = df["volume"] / (df["volume_sma"] + 1e-8)
-        df["volume_ratio"].fillna(1.0, inplace=True)
+        df["volume_ratio"] = df["volume_ratio"].fillna(1.0)
 
     # Add daily return and rolling standard deviation (volatility) columns.
     @staticmethod
     def _add_volatility(df: pd.DataFrame, vol_period: int) -> None:
         df["daily_return"] = df["close"].pct_change()
         df["volatility"]   = df["daily_return"].rolling(window=vol_period, min_periods=1).std()
-        df["volatility"].fillna(0.01, inplace=True)
+        df["volatility"] = df["volatility"].fillna(0.01)
 
     # Add momentum column as the difference between current close and close N periods ago.
     @staticmethod
     def _add_momentum(df: pd.DataFrame, data_length: int) -> None:
         momentum_period = min(10, data_length - 1)
         df["momentum"] = df["close"] - df["close"].shift(momentum_period)
-        df["momentum"].fillna(0, inplace=True)
+        df["momentum"] = df["momentum"].fillna(0)
 
     # Add MACD and signal line columns using short/long exponential moving averages.
     @staticmethod
