@@ -1,4 +1,5 @@
-# Excel I/O for OHLCV data, predictions, and daily scores — no ML, no registry logic.
+# Excel I/O for OHLCV data, predictions, and daily scores — no ML, no scoring logic
+# (score rows are computed by the Rust app and handed over ready to write).
 
 from __future__ import annotations
 
@@ -8,8 +9,6 @@ from datetime import datetime
 from typing import Dict, List, Optional
 
 import pandas as pd
-
-from scoring.scorer import _parse_records, _prev_close
 
 _LOCK = threading.Lock()
 
@@ -240,28 +239,23 @@ class ExcelExporter:
         "Actual Close", "Error %", "In Range", "Direction Correct",
     ]
 
-    # Write per-symbol daily score sheets to prediction_score.xlsx, overwriting the file.
-    # If no symbol has matched data yet, writes an empty placeholder sheet so the file is valid.
-    def export_scores(self, stocks: Dict) -> str:
+    # Write per-symbol score rows to prediction_score.xlsx, overwriting the file.
+    # If no symbol has any rows yet, writes an empty placeholder sheet so the file is valid.
+    def export_scores(self, sheets: Dict[str, List[Dict]]) -> str:
         with _LOCK:
             with pd.ExcelWriter(self._score_file, engine="openpyxl") as writer:
                 written = False
-                for symbol, data in stocks.items():
-                    df_score = self._score_df_for_export(symbol, data)
-                    if df_score is not None:
-                        df_score.to_excel(writer, sheet_name=symbol, index=False)
+                for symbol, rows in sheets.items():
+                    if rows:
+                        pd.DataFrame(rows, columns=self._SCORE_COLUMNS).to_excel(
+                            writer, sheet_name=symbol, index=False
+                        )
                         written = True
                 if not written:
                     pd.DataFrame(columns=self._SCORE_COLUMNS).to_excel(
                         writer, sheet_name="Score Data", index=False
                     )
         return os.path.abspath(self._score_file)
-
-    # Create prediction_score.xlsx if it doesn't exist yet, then overwrite with the latest score data.
-    def update_scores(self, stocks: Dict) -> str:
-        if not os.path.exists(self._score_file):
-            self._create_empty_score_file()
-        return self.export_scores(stocks)
 
     # Read "── Daily Score ──" rows out of stock_predictions.xlsx, write them to prediction_score.xlsx,
     # and strip them from stock_predictions.xlsx.  Safe to call multiple times (idempotent).
@@ -380,69 +374,3 @@ class ExcelExporter:
             wb = Workbook()
             wb.active.title = "Score Data"  # type: ignore[union-attr]
             wb.save(self._score_file)
-
-    # Build a per-symbol DataFrame of all predictions vs actuals for the scores file.
-    # Actual close is read from stock_data.xlsx so it matches the persisted OHLCV record.
-    def _score_df_for_export(self, symbol: str, data: Dict) -> Optional[pd.DataFrame]:
-        ph = data.get("pred_history", [])
-        df = self.load_stock_data(symbol)
-        if not ph:
-            return None
-
-        records = _parse_records(ph)
-        if not records:
-            return None
-
-        # Same-day close lookup — identical to the score viewer in app.py
-        close_by_date: dict = {}
-        if df is not None and not df.empty:
-            idx = pd.DatetimeIndex(df.index)
-            if hasattr(idx, "tz") and idx.tz is not None:
-                idx = idx.tz_localize(None)
-            close_by_date = dict(zip(idx.normalize(), df["close"].values))
-
-        today = pd.Timestamp(datetime.now().date())
-        for r in records:
-            ts = pd.Timestamp(r.date).normalize()
-            if ts in close_by_date and ts < today:
-                r.actual = float(close_by_date[ts])
-
-        rows: List[Dict] = []
-        for r in records:
-            pred_date = r.date.strftime("%Y-%m-%d %H:%M") if hasattr(r.date, "strftime") else str(r.date)
-            avg   = float(r.avg)
-            best  = float(r.best)
-            worst = float(r.worst)
-
-            if r.actual is not None:
-                actual    = float(r.actual)
-                err_pct   = abs(avg - actual) / (abs(actual) + 1e-8) * 100
-                in_range  = min(best, worst) <= actual <= max(best, worst)
-                prev      = _prev_close(r.date, df) if df is not None else None
-                direction = "N/A"
-                if prev is not None:
-                    direction = "Yes" if (avg >= prev) == (actual >= prev) else "No"
-                rows.append({
-                    "Prediction Date":   pred_date,
-                    "Predicted Close":   round(avg,    2),
-                    "Best Case":         round(best,   2),
-                    "Worst Case":        round(worst,  2),
-                    "Actual Close":      round(actual, 2),
-                    "Error %":           round(err_pct, 2),
-                    "In Range":          "Yes" if in_range else "No",
-                    "Direction Correct": direction,
-                })
-            else:
-                actual_label = "Not Available" if r.date.weekday() >= 5 else "Pending"
-                rows.append({
-                    "Prediction Date":   pred_date,
-                    "Predicted Close":   round(avg,   2),
-                    "Best Case":         round(best,  2),
-                    "Worst Case":        round(worst, 2),
-                    "Actual Close":      actual_label,
-                    "Error %":           "—",
-                    "In Range":          "—",
-                    "Direction Correct": "—",
-                })
-
-        return pd.DataFrame(rows) if rows else None

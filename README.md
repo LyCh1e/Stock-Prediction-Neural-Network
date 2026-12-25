@@ -1,6 +1,6 @@
 # Stock Price Prediction Neural Network
 
-A modular neural network system that fetches stock data from **Yahoo Finance** (no API key required) and predicts OHLCV (Open, High, Low, Close, Volume) prices with scenario analysis, accuracy scoring, and full model persistence. Comes with a complete Tkinter GUI for managing multiple stocks simultaneously.
+A modular neural network system that fetches stock data from **Yahoo Finance** (no API key required) and predicts OHLCV (Open, High, Low, Close, Volume) prices with scenario analysis, accuracy scoring, and full model persistence. The desktop app and all process orchestration are written in Rust; data handling and the neural network are Python.
 
 ## Features
 
@@ -13,79 +13,68 @@ A modular neural network system that fetches stock data from **Yahoo Finance** (
 - **Model Persistence (JSON + CSV)**: Network weights, scaler params, and prediction history saved to `stock_models.json` / `stock_models_history.csv` after every train, predict, and update — model resumes from where it left off on next startup
 - **Accuracy Scoring**: Composite 0–100 score with letter grades (A+ → F) measuring price error, directional accuracy, and within-range hits
 - **Band Calibration**: Best/worst case bands are automatically widened using historical residuals from `prediction_score.xlsx` when ≥5 matched predictions are available, targeting a 75% in-range rate
-- **Complete GUI**: Multi-tab interface — Stock Manager, Edit Model, and on-demand chart popups
+- **Native desktop UI (Rust, egui)**: Stocks and Model settings tabs, plus chart and score windows. Each forecast is drawn as a range strip: worst to best as a band, the average as a dot, today's price as the centre line
 - **Market Status Indicator**: Live color-coded label showing Pre-Market, Open, After-Hours, or Closed (US Eastern time)
-- **Interactive Charts**: Per-stock popup window with actual price history and forecast band (best/worst/avg); zoom / pan / save toolbar; auto-refreshes when a new prediction arrives
+- **Interactive Charts**: Per-stock window with price history and forecast band; zoom, pan, box zoom and PNG export (to `charts/`); refreshes when a new prediction arrives
 - **Stock Filter**: Search bar in both the Stock Manager and Edit Model tabs to quickly filter tracked symbols by name
-- **Edit Model Tab**: Adjust lookback and epoch settings per stock without restarting; changes apply on the next training run
-- **Startup Splash Screen**: Dependency checker and data-file validator shown before the main window opens — missing packages and corrupt/absent files are flagged before any training starts
+- **Model Settings Tab**: Adjust lookback and epoch settings per stock without restarting; changes apply on the next training run
+- **Startup Checks**: Python packages and data files are checked before any training starts; missing packages and unreadable files are reported with a way to restart
 - **Background Auto-Updates**: Adaptive model updates round-robin across all tracked symbols; predictions refreshed every 5 minutes; `stock_data.xlsx` pulled and saved on launch then every 15 minutes; `stock_predictions.xlsx` and `prediction_score.xlsx` auto-saved every 20 minutes — the UI never freezes
 - **Live Current Price**: Current Price column reflects the latest traded price (intraday during market hours, official close after market close) — not a stale end-of-previous-day value
 - **Excel Export**: OHLCV history → `stock_data.xlsx`; prediction scenarios → `stock_predictions.xlsx`; full prediction score breakdown → `prediction_score.xlsx`
 
 ## Quick Start
 
-```bash
-# Install dependencies
-pip install -r requirements.txt
+You need [Rust](https://rustup.rs) 1.95+ and Python 3.9+.
 
-# Launch
-python launch.py
+```bash
+pip install -r requirements.txt
+```
+
+```bash
+cargo run --release
 ```
 
 No API key setup required. Add a symbol and training begins immediately.
 
-## Installation
-
-1. **Clone or download the repository**
-2. **Install dependencies**
-```bash
-pip install -r requirements.txt
-```
-
-Required packages: `numpy`, `pandas`, `matplotlib`, `yfinance`, `openpyxl`, `requests`
+The app starts Python itself: a `.venv` in the project directory if there is one, otherwise the `python` on your `PATH`. Set `STOCK_PREDICTOR_PYTHON` to use a specific interpreter. On Linux the window system libraries (including `libxkbcommon-x11`) must be installed.
 
 ## System Architecture
 
-The project follows SOLID principles with a clean dependency-inversion layer. All high-level modules depend on abstract interfaces (`core/interfaces.py`), and concrete implementations are wired together in `ui/app.py`.
+Two processes. The Rust app starts the Python worker and talks to it over stdin/stdout, one JSON object per line (the protocol is described at the top of `worker.py`).
+
+| Rust (`src/`) | Python (`worker.py` and packages) |
+|---|---|
+| Window, charts, dialogs | Yahoo Finance fetching, technical indicators |
+| Job queue: one job at a time per symbol | Neural network, training, prediction, calibration |
+| Schedules for updates, predictions, data and exports | Reading and writing the xlsx, csv and model files |
+| Accuracy scoring, tracked symbols, startup checks | |
 
 ### Package Layout
 
 ```
-core/
-  interfaces.py     — Abstract base classes (IDataFetcher, IModelRepository, IHistoryRepository, ISymbolRepository)
-  models.py         — Shared data models (ScoreResult, PredictionRecord)
+src/
+  main.rs        - Entry point
+  engine.rs      - Background thread: worker lifecycle, job queues, schedules, exports
+  worker.rs      - Client for the Python worker process
+  model.rs       - State shared between the engine and the UI
+  scoring.rs     - Composite 0-100 accuracy score
+  market.rs      - US market session
+  symbols.rs     - tracked_symbols.json
+  ui/            - theme, stocks tab, settings tab, chart, score and startup views
 
-data/
-  fetcher.py        — YahooFinanceFetcher (implements IDataFetcher)
-  indicators.py     — Technical indicator calculations
+worker.py        - Request loop and data/ML operations
+core/interfaces.py             - Abstract base classes for the fetcher and repositories
+data/fetcher.py                - Yahoo Finance data fetcher
+data/indicators.py             - Technical indicators
+ml/network.py                  - Two-layer neural network
+ml/trainer.py                  - Data preparation and training loop
+ml/predictor.py                - Prediction and scenario generation
+ml/calibration.py              - Band calibration from historical errors
+services/trading_service.py    - Data + ML orchestration for one symbol
+storage/                       - Model (json), history (csv) and Excel files
 
-ml/
-  network.py        — NeuralNetwork (forward/backward, Monte Carlo uncertainty)
-  trainer.py        — ModelTrainer (epoch loop; adaptive LR halving lives in NeuralNetwork.backward)
-  predictor.py      — StockPredictor (scenario generation)
-
-scoring/
-  scorer.py         — score_symbol() — composite 0–100 accuracy score function
-  calibration.py    — load_calibration() / apply_calibration() — band widening from historical residuals
-
-services/
-  trading_service.py — StockTradingService (data + ML orchestration)
-  stock_registry.py  — StockRegistry (in-memory store + background thread workers)
-
-storage/
-  model_repository.py   — JsonModelRepository (network weights → stock_models.json)
-  history_repository.py — CsvHistoryRepository (prediction log → stock_models_history.csv)
-  symbol_repository.py  — JsonSymbolRepository (tracked symbols → tracked_symbols.json)
-  excel_exporter.py     — ExcelExporter (OHLCV + prediction xlsx files)
-
-ui/
-  app.py           — StockPriceApp (root window, tab composition, message-queue bridge)
-  stock_tab.py     — StockManagerTab (symbol table, filter, buttons, activity log)
-  chart_tab.py     — StockChartWindow (on-demand popup chart per symbol)
-  edit_model_tab.py — EditModelTab (per-stock lookback/epoch editor with filter)
-
-launch.py       — Splash screen, dependency checker, data-file validator, and entry point
+assets/fonts/    - IBM Plex Sans (SIL Open Font License)
 ```
 
 ### Neural Network (`ml/network.py`)
@@ -116,7 +105,7 @@ Training uses He initialisation, MSE loss, and an adaptive learning rate that ha
 11. MACD Signal
 12. Price Momentum (10-day)
 
-### Accuracy Scoring (`scoring/scorer.py`)
+### Accuracy Scoring (`src/scoring.rs`)
 
 Composite score (0–100) from three components:
 
@@ -131,25 +120,15 @@ Letter grades: A+ (≥93) → F (<20). Scores update automatically after every p
 ![Prediction Score](figures/prediction_score.png)
 *Prediction score breakdown with letter grades and per-prediction accuracy metrics*
 
-### Service & Registry (`services/`)
-
-- `StockTradingService` — orchestrates data fetching, feature engineering, training, prediction, and adaptive updates
-- `StockRegistry` — manages all tracked stocks, runs training / prediction / update jobs in background threads, delegates to injected repositories
-
-### Model Persistence Flow
+### Job Flow
 
 ```
-_train_thread
-    → JsonModelRepository.restore_weights  (if saved weights exist → resume & short retrain)
-    → ModelTrainer.train                   (full epochs if new; ~20% epochs if resuming)
-    → JsonModelRepository.save            (weights + scaler → stock_models.json)
-    → CsvHistoryRepository.save           (pred_history → stock_models_history.csv)
-
-_predict_thread / _update_thread
-    → predict / adaptive_update
-    → archive_prediction    (push current pred into history; reads actual close from stock_data.xlsx)
-    → save model + history
+train             restore weights if saved (then ~20% of the epochs), train, predict, save
+predict / update  fetch (update also learns from the latest days), predict, save the model
+                  the previous prediction is archived in the history by the Rust app
 ```
+
+A prediction that is not a finite number is rejected, so a diverged model never overwrites the saved weights.
 
 ### Excel File Layout
 
@@ -169,54 +148,47 @@ _predict_thread / _update_thread
 
 ### Market Status Indicator
 
-The status bar shows the current US market session based on Eastern time:
+The header shows the current US market session based on Eastern time:
 
-| Status | Hours (ET) | Colour |
-|--------|-----------|--------|
-| Pre-Market | 4:00 AM – 9:30 AM | Orange |
-| Market Open | 9:30 AM – 4:00 PM | Green |
-| After-Hours | 4:00 PM – 8:00 PM | Blue |
-| Closed / Weekend | All other times | Grey |
-
-Updates every 60 seconds automatically.
+| Status | Hours (ET) |
+|--------|-----------|
+| Pre-market | 4:00 AM - 9:30 AM |
+| Open | 9:30 AM - 4:00 PM |
+| After hours | 4:00 PM - 8:00 PM |
+| Closed | All other times |
 
 ## Usage
 
 ### GUI Workflow
 
 ![Stock Tracker](figures/stock_tracker.png)
-*Stock Manager tab showing tracked symbols, predictions, scores, and activity log*
+*Stocks tab with prices, next-day ranges and signals*
 
-```
-1. python launch.py
-2. Enter a stock symbol (e.g. AAPL) and click "Add & Train"
-3. Watch training progress in the Log
-4. Select a stock and click "Show Chart" to open its price history and forecast popup
-5. Click "Predict All" to refresh forecasts
-6. Click "Update All" for adaptive incremental learning
-7. Click "Update Stock Data" to force a fresh fetch from Yahoo Finance, or "Update Predictions" to write the latest prediction scenarios to xlsx
-8. Switch to "Edit Model" to adjust lookback/epoch settings per stock
-```
+1. `cargo run --release`
+2. Enter a stock symbol (e.g. AAPL) and click "Add and train"
+3. Watch training progress under Activity
+4. Select a stock for its chart and score; hold Ctrl or Shift to select several
+5. Open "Model settings" to adjust lookback and epochs per stock
 
-### GUI Button Reference
+### Buttons
 
 | Button | Action |
 |--------|--------|
-| Add & Train | Add a symbol and train the network (resumes from saved weights if available) |
-| Predict All | Refresh predictions for every tracked stock |
-| Update All | Adaptive update for every tracked stock |
-| Remove Selected | Remove selected stock(s) from the tracker |
-| Update Stock Data | Fetch fresh OHLCV from Yahoo Finance for all trained stocks and save to `stock_data.xlsx` immediately (also happens automatically on launch and every 15 minutes) |
-| Update Predictions | Append new prediction rows to `stock_predictions.xlsx` |
-| Update Scores | Write the full prediction score breakdown to `prediction_score.xlsx` — all archived predictions, with Actual Close filled in where available and "Pending" / "Not Available" for future or weekend dates |
-| View Score | Show accuracy score and all archived predictions for the selected stock in a popup window — matches `prediction_score.xlsx` one-to-one |
-| Show Chart | Open a chart popup for the selected stock showing price history and forecast; brings existing window to front if already open |
+| Add and train | Track a symbol and train its network (resumes from saved weights if available) |
+| Show chart | Price history and forecast of the selected stock |
+| View score | Accuracy score and all archived predictions of the selected stock |
+| Remove | Stop tracking the selected stocks |
+| Predict all | Refresh predictions for every stock (automatic every 5 minutes) |
+| Update all | Learn from the latest days, then predict, for every stock |
+| Refresh prices | Fetch prices and save them to `stock_data.xlsx` (automatic every 15 minutes) |
+| Export predictions | Append current predictions to `stock_predictions.xlsx` (automatic every 20 minutes) |
+| Export scores | Write the score breakdown to `prediction_score.xlsx` (automatic every 20 minutes) |
 
 ![Stock Graph](figures/stock_graph.png)
 *Per-stock chart popup with actual price history and best/average/worst case forecast bands*
 
-![Edit Model](figures/edit_model.png)
-*Edit Model tab for adjusting lookback and epoch settings per stock*
+![Model settings](figures/edit_model.png)
+*Model settings tab for adjusting lookback and epoch settings per stock*
 
 ### Scenario Generation
 
@@ -237,38 +209,6 @@ Three scenarios are derived from the base prediction by applying volatility mult
 | `input_features` | 12 | Features per time step |
 | `outputs` | 5 | Predicted values (OHLCV) |
 
-## Files in the Project
-
-| File / Directory | Purpose |
-|-----------------|---------|
-| `launch.py` | Splash screen, dependency checker, data-file validator, and entry point |
-| `core/interfaces.py` | Abstract base classes: `IDataFetcher`, `IModelRepository`, `IHistoryRepository`, `ISymbolRepository` |
-| `core/models.py` | Shared data models (ScoreResult, PredictionRecord) |
-| `data/fetcher.py` | Yahoo Finance data fetcher |
-| `data/indicators.py` | Technical indicator calculations |
-| `ml/network.py` | Two-layer neural network |
-| `ml/trainer.py` | Training loop (plain epoch loop; adaptive LR is in `NeuralNetwork.backward`) |
-| `ml/predictor.py` | Prediction and scenario generation |
-| `scoring/scorer.py` | `score_symbol()` — composite accuracy scoring |
-| `scoring/calibration.py` | `load_calibration()` / `apply_calibration()` — band calibration from historical residuals |
-| `services/trading_service.py` | Data + ML orchestration |
-| `services/stock_registry.py` | In-memory stock registry + background workers |
-| `storage/model_repository.py` | JSON model weight persistence |
-| `storage/history_repository.py` | CSV prediction history persistence |
-| `storage/symbol_repository.py` | JSON tracked-symbol persistence |
-| `storage/excel_exporter.py` | OHLCV + prediction Excel export |
-| `ui/app.py` | Root window, tab wiring, message-queue bridge |
-| `ui/stock_tab.py` | Stock Manager tab (symbol table, filter, buttons, log) |
-| `ui/chart_tab.py` | Per-stock chart popup window |
-| `ui/edit_model_tab.py` | Edit Model tab (lookback/epoch editor with filter) |
-| `requirements.txt` | Python package dependencies |
-| `tracked_symbols.json` | Auto-generated: saved symbols and their settings |
-| `stock_models.json` | Auto-generated: saved network weights + scaler params |
-| `stock_models_history.csv` | Auto-generated: prediction history log (5 most recent per symbol) |
-| `stock_data.xlsx` | Auto-generated: OHLCV history |
-| `stock_predictions.xlsx` | Auto-generated: prediction scenarios (Best / Average / Worst Case) |
-| `prediction_score.xlsx` | Auto-generated: full prediction score breakdown — all rows, matched and unmatched |
-
 ## Technical Indicators
 
 1. **Moving Averages** — SMA-20, SMA-50
@@ -285,7 +225,7 @@ Three scenarios are derived from the base prediction by applying volatility mult
 
 **Missing packages:**
 ```bash
-pip install numpy pandas matplotlib yfinance openpyxl requests
+pip install -r requirements.txt
 ```
 
 **"No data available" for a symbol:**
@@ -293,17 +233,13 @@ pip install numpy pandas matplotlib yfinance openpyxl requests
 - Check your internet connection
 - `yfinance` may be temporarily rate-limited; wait a moment and retry
 
-**GUI not launching:**
-```bash
-python --version   # requires Python 3.9+
-python launch.py   # checks dependencies before opening the GUI
-```
+**App not starting:** run it from a terminal with `cargo run --release`; the worker's Python errors are printed there.
 
 **Weights not loading on startup:**
 - `stock_models.json` is created after the first successful training run
 - If the saved `input_size` doesn't match the current feature count (e.g. after a feature set change), the model logs a warning and retrains from scratch
 
-**"Update Stock Data" fails:**
+**"Refresh prices" fails:**
 - If `stock_data.xlsx` is corrupt or empty, it will be automatically recreated from the current in-memory data
 
 ## Disclaimer
