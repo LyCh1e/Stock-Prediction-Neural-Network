@@ -444,5 +444,4 @@ fn research(ui: &mut Ui, definition: &Definition) {
         14.0,
     ));
     ui.label(format!("{} {}", definition.rule, definition.evidence));
-    ui.label(theme::muted(format!("Arcane-Index: {}", definition.source)).size(12.0));
 }
