@@ -1,0 +1,26 @@
+flowchart LR
+    U(["User"]) <--> UI
+    subgraph rust["Rust app (src/)"]
+        UI["Window<br/>ui/"]
+        ST[("Shared state<br/>model.rs")]
+        EN["Engine thread<br/>engine.rs<br/>job queues, schedules"]
+        SC["Accuracy scores<br/>scoring.rs"]
+        WC["Worker client<br/>worker.rs"]
+        UI -- "commands" --> EN
+        EN -- "writes" --> ST
+        ST -- "drawn by" --> UI
+        EN --> SC
+        EN <--> WC
+    end
+    subgraph python["Python worker (worker.py)"]
+        BE["Request loop<br/>and operations"]
+        DA["Prices and indicators<br/>data/"]
+        ML["Neural network<br/>ml/"]
+        SG["Strategies<br/>strategies/"]
+        FI["File access<br/>storage/"]
+        BE --> DA & ML & SG & FI
+    end
+    WC <-- "JSON lines over<br/>stdin and stdout" --> BE
+    DA <--> Y(["Yahoo Finance"])
+    EN <--> F1[("tracked_symbols.json<br/>strategies.json")]
+    FI <--> F2[("stock_models.json<br/>stock_models_history.csv<br/>spreadsheets/*.xlsx")]

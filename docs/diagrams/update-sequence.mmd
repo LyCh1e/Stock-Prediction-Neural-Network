@@ -1,0 +1,13 @@
+sequenceDiagram
+    participant E as Engine (Rust)
+    participant W as Worker (Python)
+    participant Y as Yahoo Finance
+    E->>W: update SPY, with its settings and strategies
+    W->>Y: latest prices
+    Y-->>W: prices
+    W->>W: train on, if a new day or target makes it worthwhile
+    W->>W: forecast, blend with the strategies, set the range
+    W->>W: save the weights
+    W-->>E: forecast, error and closing prices
+    E->>E: archive the forecast, update the window
+    E->>W: save the history
