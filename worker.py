@@ -136,10 +136,11 @@ class Backend:
         symbol, lookback, epochs = params["symbol"], params["lookback"], params["epochs"]
         with self._symbol_locks[symbol]:
             network = NeuralNetwork(input_size=lookback * 12, hidden_size=30)
-            scaler_params = self._models.restore_weights(symbol, network)
-            if scaler_params is not None:
+            # Only the weights are resumed. Training rescales to current prices, so predictions
+            # must use the scaler it returns, not the one saved with the weights.
+            if self._models.restore_weights(symbol, network) is not None:
                 self._channel.event("status", f"Updating {symbol} (resumed from saved model)…")
-                _, raw_df, _ = self._service.train(
+                _, raw_df, scaler_params = self._service.train(
                     symbol, network, epochs=max(20, epochs // 5), lookback_window=lookback
                 )
             else:

@@ -63,6 +63,7 @@ src/
   symbols.rs     - tracked_symbols.json
   ui/            - theme, stocks tab, settings tab, chart, score and startup views
 
+tests/           - Python regression tests
 worker.py        - Request loop and data/ML operations
 core/interfaces.py             - Abstract base classes for the fetcher and repositories
 data/fetcher.py                - Yahoo Finance data fetcher
@@ -123,7 +124,8 @@ Letter grades: A+ (≥93) → F (<20). Scores update automatically after every p
 ### Job Flow
 
 ```
-train             restore weights if saved (then ~20% of the epochs), train, predict, save
+train             restore weights if saved (then ~20% of the epochs), rescale to current
+                  prices, train, predict, save
 predict / update  fetch (update also learns from the latest days), predict, save the model
                   the previous prediction is archived in the history by the Rust app
 ```
@@ -221,6 +223,16 @@ Three scenarios are derived from the base prediction by applying volatility mult
 8. **Support & Resistance** levels
 9. **Trend Analysis** — short and long term
 
+## Tests
+
+```bash
+python -m unittest discover tests
+```
+
+```bash
+cargo test
+```
+
 ## Troubleshooting
 
 **Missing packages:**
@@ -228,10 +240,11 @@ Three scenarios are derived from the base prediction by applying volatility mult
 pip install -r requirements.txt
 ```
 
-**"No data available" for a symbol:**
+**"Could not fetch … from Yahoo Finance":**
 - Verify the ticker is valid on Yahoo Finance (e.g. `AAPL`, `MSFT`, `SPY`)
 - Check your internet connection
-- `yfinance` may be temporarily rate-limited; wait a moment and retry
+- `yfinance` may be temporarily rate-limited; stocks marked "Failed" are retried every 5 minutes
+- Prices are never made up: when a fetch fails, nothing is saved for that stock
 
 **App not starting:** run it from a terminal with `cargo run --release`; the worker's Python errors are printed there.
 

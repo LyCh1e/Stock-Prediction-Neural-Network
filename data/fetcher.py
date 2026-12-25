@@ -1,5 +1,5 @@
 # Concrete IDataFetcher implementation using Yahoo Finance (yfinance).
-# Fetches OHLCV data, falls back to synthetic data when the API is unavailable,
+# Fetches OHLCV data, raises when the API is unavailable (prices are never made up),
 # computes market sentiment from indicators, and derives trading recommendations.
 
 from __future__ import annotations
@@ -7,13 +7,12 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Dict, Optional
 
-import numpy as np
 import pandas as pd
 
 from core.interfaces import IDataFetcher
 from data.indicators import TechnicalIndicators
 
-# Fetches stock data from Yahoo Finance with a synthetic-data fallback.
+# Fetches stock data from Yahoo Finance.
 class YahooFinanceFetcher(IDataFetcher):
 
     # Import the yfinance library at construction time, raising if it is not installed.
@@ -29,7 +28,7 @@ class YahooFinanceFetcher(IDataFetcher):
     # ------------------------------------------------------------------ #
 
     # Download OHLCV data from Yahoo Finance for the given symbol and date range,
-    # falling back to synthetic data if the request fails.
+    # raising if the request fails or returns nothing.
     def fetch_stock_data(
         self,
         symbol: str,
@@ -61,9 +60,8 @@ class YahooFinanceFetcher(IDataFetcher):
 
             return TechnicalIndicators.calculate(df, min_window=5)
 
-        except Exception:
-            df = self._generate_synthetic_data(symbol, start_date, end_date)
-            return TechnicalIndicators.calculate(df, min_window=5)
+        except Exception as exc:
+            raise RuntimeError(f"Could not fetch {symbol} from Yahoo Finance: {exc}") from exc
 
     # Fetch recent price data and derive a sentiment label, confidence, and score
     # from RSI, MACD, moving averages, and volume.
@@ -176,40 +174,6 @@ class YahooFinanceFetcher(IDataFetcher):
     # ------------------------------------------------------------------ #
     # Private helpers                                                    #
     # ------------------------------------------------------------------ #
-
-    # Generate realistic-looking synthetic OHLCV data via a geometric Brownian motion
-    # walk seeded from the symbol string, used when Yahoo Finance is unreachable.
-    def _generate_synthetic_data(self, symbol: str, start_date: str, end_date: str) -> pd.DataFrame:
-        start  = datetime.strptime(start_date, "%Y-%m-%d")
-        end    = datetime.strptime(end_date,   "%Y-%m-%d")
-        dates  = [d for d in pd.date_range(start=start, end=end, freq="D") if d.weekday() < 5]
-
-        np.random.seed(hash(symbol) % 2**32)
-        base_price   = 50 + (hash(symbol) % 200)
-        returns      = np.random.normal(0.0005, 0.02, len(dates))
-        price_series = base_price * np.exp(np.cumsum(returns))
-
-        records = []
-        for i, date in enumerate(dates):
-            close_price      = price_series[i]
-            daily_volatility = abs(returns[i]) * close_price * 0.5
-            open_price       = close_price * (1 + np.random.normal(0, 0.005))
-            high_price       = max(open_price, close_price) + abs(np.random.normal(0, daily_volatility))
-            low_price        = max(0.01, min(open_price, close_price) - abs(np.random.normal(0, daily_volatility)))
-            high_price       = max(high_price, low_price * 1.01)
-            close_price      = np.clip(close_price, low_price, high_price)
-            open_price       = np.clip(open_price,  low_price, high_price)
-            price_change     = abs(close_price - open_price) / open_price
-            base_volume      = 1_000_000 * (1 + hash(symbol) % 10)
-            volume           = int(base_volume * (1 + price_change * 10 + np.random.exponential(0.5)))
-            records.append({
-                "date": date, "open": open_price, "high": high_price,
-                "low":  low_price, "close": close_price, "volume": volume,
-            })
-
-        df = pd.DataFrame(records)
-        df.set_index("date", inplace=True)
-        return df
 
     # Return a neutral sentinel sentiment dict used when calculation fails.
     @staticmethod

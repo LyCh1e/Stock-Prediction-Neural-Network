@@ -298,18 +298,11 @@ class StockPredictor:
     # Input construction                                                 #
     # ------------------------------------------------------------------ #
 
-    # Normalise the last lookback_window rows of each feature and flatten into a (1, N) input array.
+    # Normalise the last lookback_window rows into a (1, N) input, laid out day by day
+    # exactly as ModelTrainer._make_sequences lays out the training windows.
     @staticmethod
     def _build_input(
         df_feat: pd.DataFrame, scaler_params: Dict, lookback_window: int
     ) -> np.ndarray:
-        parts = []
-        for col in _FEATURE_COLS:
-            values = np.asarray(df_feat[col].values[-lookback_window:])
-            if col in scaler_params:
-                mean = scaler_params[col]["mean"]
-                std  = scaler_params[col]["std"]
-                parts.append((values - mean) / std)
-            else:
-                parts.append((values - np.mean(values)) / (np.std(values) + 1e-8))
-        return np.hstack(parts).flatten().reshape(1, -1)
+        window = df_feat[_FEATURE_COLS].iloc[-lookback_window:]
+        return ModelTrainer._normalise_with_params(window, scaler_params).reshape(1, -1)
