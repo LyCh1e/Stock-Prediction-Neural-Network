@@ -25,6 +25,7 @@ use crate::{
         State, Stock, StockStatus,
     },
     scoring::{self, ScoreReport},
+    strategies::{self, Book, Catalog, Mix},
     symbols,
     worker::{Worker, WorkerMessage},
 };
@@ -46,6 +47,17 @@ pub enum Command {
     UpdateSettings {
         symbol: String,
         settings: Settings,
+    },
+    /// Change the mix of one stock, or the shared one without a symbol. `mix: None` makes the
+    /// stock follow the shared mix again.
+    SetStrategies {
+        symbol: Option<String>,
+        mix: Option<Mix>,
+    },
+    /// Show what a mix says about a stock, without applying it.
+    EvaluateStrategies {
+        symbol: String,
+        mix: Mix,
     },
     PredictAll,
     UpdateAll,
@@ -86,6 +98,7 @@ pub fn start(project_dir: PathBuf, on_change: impl Fn() + Send + 'static) -> Han
     let mut engine = Engine {
         state: Arc::clone(&state),
         symbols_file: project_dir.join(symbols::FILE_NAME),
+        strategies_file: project_dir.join(strategies::FILE_NAME),
         project_dir,
         inputs: tx.clone(),
         run: 0,
@@ -93,6 +106,7 @@ pub fn start(project_dir: PathBuf, on_change: impl Fn() + Send + 'static) -> Han
         pending: HashMap::new(),
         queues: HashMap::new(),
         next_tracking_id: 0,
+        evaluation_id: 0,
         schedule: None,
     };
     thread::spawn(move || engine.run(&rx, on_change));
@@ -127,6 +141,9 @@ enum ScorePurpose {
 enum Pending {
     CheckPackages,
     EnsureFiles,
+    /// Holds the file checks, which are complete once the saved mixes have been read.
+    StrategyCatalog(Vec<CheckItem>),
+    Evaluation(u64),
     Job {
         symbol: String,
         tracking_id: u64,
@@ -197,6 +214,7 @@ struct Engine {
     state: Arc<Mutex<State>>,
     project_dir: PathBuf,
     symbols_file: PathBuf,
+    strategies_file: PathBuf,
     inputs: Sender<Input>,
     /// Incremented per worker process, so messages of a replaced worker are ignored.
     run: u64,
@@ -204,6 +222,8 @@ struct Engine {
     pending: HashMap<u64, Pending>,
     queues: HashMap<String, SymbolQueue>,
     next_tracking_id: u64,
+    /// Identifies the latest strategy evaluation, so that overtaken ones are dropped.
+    evaluation_id: u64,
     /// Set once startup has completed.
     schedule: Option<Schedule>,
 }
@@ -301,10 +321,23 @@ impl Engine {
     }
 
     fn files_checked(&mut self, result: Result<Vec<CheckItem>, String>) {
-        let mut items = match result {
-            Ok(items) => items,
+        match result {
+            Ok(items) => self.request(
+                "strategy_catalog",
+                &Value::Null,
+                Pending::StrategyCatalog(items),
+            ),
+            Err(err) => self.fail_startup(err),
+        }
+    }
+
+    fn catalog_received(&mut self, mut items: Vec<CheckItem>, result: Result<Catalog, String>) {
+        let catalog = match result {
+            Ok(catalog) => catalog,
             Err(err) => return self.fail_startup(err),
         };
+        let strategies_exist = self.strategies_file.exists();
+        let book = Book::load(&self.strategies_file, &catalog);
         let (symbols_state, saved) = match symbols::load(&self.symbols_file) {
             Ok(saved) => (CheckState::Ok, Ok(saved)),
             Err(err) if err.kind() == io::ErrorKind::NotFound => (CheckState::New, Ok(Vec::new())),
@@ -314,10 +347,19 @@ impl Engine {
             name: symbols::FILE_NAME.into(),
             state: symbols_state,
         });
+        items.push(CheckItem {
+            name: strategies::FILE_NAME.into(),
+            state: match &book {
+                Ok(_) if strategies_exist => CheckState::Ok,
+                Ok(_) => CheckState::New,
+                Err(_) => CheckState::Error,
+            },
+        });
         if let Some(bad) = items.iter().find(|i| i.state == CheckState::Error) {
-            let message = match &saved {
-                Err(err) => format!("Could not read {}: {err}", symbols::FILE_NAME),
-                Ok(_) => format!("Could not create {}", bad.name),
+            let message = match (&saved, &book) {
+                (Err(err), _) => format!("Could not read {}: {err}", symbols::FILE_NAME),
+                (_, Err(err)) => format!("Could not read {}: {err}", strategies::FILE_NAME),
+                _ => format!("Could not create {}", bad.name),
             };
             if let Phase::Startup { files, .. } = &mut self.state().phase {
                 *files = items;
@@ -325,7 +367,12 @@ impl Engine {
             return self.fail_startup(message);
         }
 
-        self.state().phase = Phase::Running;
+        {
+            let mut state = self.state();
+            state.catalog = catalog;
+            state.strategies = book.unwrap_or_default();
+            state.phase = Phase::Running;
+        }
         self.schedule = Some(Schedule::new(Instant::now()));
 
         let saved = saved.unwrap_or_default();
@@ -372,6 +419,16 @@ impl Engine {
                 }
                 self.save_symbols();
             }
+            Command::SetStrategies { symbol, mix } => self.set_strategies(symbol, mix),
+            Command::EvaluateStrategies { symbol, mix } => {
+                self.evaluation_id += 1;
+                self.state().evaluation = None;
+                self.request(
+                    "evaluate_strategies",
+                    &json!({"symbol": symbol, "strategies": mix}),
+                    Pending::Evaluation(self.evaluation_id),
+                );
+            }
             Command::PredictAll => self.enqueue_all(Job::Predict),
             Command::UpdateAll => self.enqueue_all(Job::Update),
             Command::RefreshData => {
@@ -385,6 +442,47 @@ impl Engine {
             }
             Command::ViewScore(symbol) => self.request_scores(vec![symbol], ScorePurpose::View),
             Command::Restart => self.start_worker(),
+        }
+    }
+
+    /// Save a changed mix and forecast the stocks it concerns again.
+    fn set_strategies(&mut self, symbol: Option<String>, mix: Option<Mix>) {
+        let affected: Vec<String> = {
+            let mut state = self.state();
+            let state = &mut *state;
+            let book = &mut state.strategies;
+            match (&symbol, mix) {
+                (Some(symbol), Some(mix)) => {
+                    book.own.insert(symbol.clone(), mix);
+                }
+                (Some(symbol), None) => {
+                    book.own.remove(symbol);
+                }
+                (None, Some(mix)) => book.shared = mix,
+                (None, None) => return,
+            }
+            let message = match book.save(&self.strategies_file) {
+                Ok(()) => format!(
+                    "Strategies saved for {}.",
+                    symbol.as_deref().unwrap_or("all stocks")
+                ),
+                Err(err) => format!("Warning: could not save strategies: {err}"),
+            };
+            let affected = state
+                .stocks
+                .iter()
+                .filter(|s| s.prediction.is_some())
+                .map(|s| s.symbol.clone())
+                .filter(|s| match &symbol {
+                    Some(symbol) => s == symbol,
+                    None => !book.own.contains_key(s),
+                })
+                .collect();
+            state.log(message);
+            affected
+        };
+        for symbol in affected {
+            self.enqueue(&symbol, Job::Predict);
         }
     }
 
@@ -451,8 +549,9 @@ impl Engine {
             };
             let tracking_id = queue.tracking_id;
 
-            let mut state = self.state.lock().expect("UI thread panicked");
-            let Some(stock) = state.stock_mut(symbol) else {
+            let mut guard = self.state.lock().expect("UI thread panicked");
+            let state = &mut *guard;
+            let Some(stock) = state.stocks.iter_mut().find(|s| s.symbol == symbol) else {
                 return;
             };
             // A symbol whose training failed has no network to work with.
@@ -461,25 +560,26 @@ impl Engine {
                 continue;
             }
             let settings = stock.settings;
+            let mix = &state.strategies.mix_for(symbol).clone();
             let (method, params) = match job {
                 Job::Train => {
                     stock.status = StockStatus::Training;
                     (
                         "train",
-                        json!({"symbol": symbol, "lookback": settings.lookback, "epochs": settings.epochs}),
+                        json!({"symbol": symbol, "lookback": settings.lookback, "epochs": settings.epochs, "strategies": mix}),
                     )
                 }
                 Job::Predict => {
                     state.status = format!("Predicting {symbol}…");
-                    ("predict", json!({"symbol": symbol}))
+                    ("predict", json!({"symbol": symbol, "strategies": mix}))
                 }
                 Job::Update => {
                     state.status = format!("Updating {symbol}…");
-                    ("update", json!({"symbol": symbol}))
+                    ("update", json!({"symbol": symbol, "strategies": mix}))
                 }
                 Job::RefreshData => ("refresh_data", json!({"symbol": symbol})),
             };
-            drop(state);
+            drop(guard);
 
             queue.active = Some(job);
             let pending = Pending::Job {
@@ -724,6 +824,13 @@ impl Engine {
         match pending {
             Pending::CheckPackages => self.packages_checked(result.and_then(parse)),
             Pending::EnsureFiles => self.files_checked(result.and_then(parse)),
+            Pending::StrategyCatalog(items) => {
+                self.catalog_received(items, result.and_then(parse));
+            }
+            Pending::Evaluation(id) if id == self.evaluation_id => {
+                self.state().evaluation = Some(result.and_then(parse));
+            }
+            Pending::Evaluation(_) => {}
             Pending::Job {
                 symbol,
                 tracking_id,

@@ -511,6 +511,8 @@ mod tests {
             best: 3.0,
             avg: 2.0,
             worst: 1.0,
+            network: 2.0,
+            strategy_score: None,
         });
         let friday = NaiveDate::from_ymd_opt(2026, 5, 1)
             .unwrap()

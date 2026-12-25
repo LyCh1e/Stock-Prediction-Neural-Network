@@ -163,6 +163,13 @@ class YahooFinanceFetcher(IDataFetcher):
             if   macd_sig == "Bullish": score += 1
             elif macd_sig == "Bearish": score -= 0.5
 
+            # Strategies share the decision by their influence. A score of 0 lands mid-HOLD, and
+            # +0.5 / -0.5 reach STRONG_BUY / STRONG_SELL.
+            strategy = prediction.get("strategy")
+            if strategy:
+                share = strategy["influence"]
+                score = (1 - share) * score + share * (0.75 + 4.5 * strategy["score"])
+
             if   score >= 3:    return "STRONG_BUY"
             elif score >= 1.5:  return "BUY"
             elif score >= 0:    return "HOLD"

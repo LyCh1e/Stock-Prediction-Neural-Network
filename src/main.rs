@@ -4,6 +4,7 @@ mod engine;
 mod market;
 mod model;
 mod scoring;
+mod strategies;
 mod symbols;
 mod ui;
 mod worker;

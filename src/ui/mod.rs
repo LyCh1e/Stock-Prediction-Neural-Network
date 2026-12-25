@@ -5,6 +5,7 @@ mod edit_tab;
 mod score;
 mod startup;
 mod stock_tab;
+mod strategy_tab;
 pub mod theme;
 
 use std::{collections::VecDeque, path::PathBuf};
@@ -26,6 +27,7 @@ const HEADER_HEIGHT: f32 = 48.0;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Stocks,
+    Strategies,
     EditModel,
 }
 
@@ -41,6 +43,7 @@ pub struct App {
     engine: Handle,
     tab: Tab,
     stock_tab: stock_tab::StockTab,
+    strategy_tab: strategy_tab::StrategyTab,
     edit_tab: edit_tab::EditTab,
     charts: chart::ChartWindows,
     dialogs: VecDeque<Dialog>,
@@ -54,6 +57,7 @@ impl App {
             engine,
             tab: Tab::Stocks,
             stock_tab: stock_tab::StockTab::default(),
+            strategy_tab: strategy_tab::StrategyTab::default(),
             edit_tab: edit_tab::EditTab::default(),
             charts,
             dialogs: VecDeque::new(),
@@ -72,6 +76,7 @@ impl App {
             .show(ui, |ui| self.header(ui));
         match self.tab {
             Tab::Stocks => self.stock_tab.show(ui, state, actions),
+            Tab::Strategies => self.strategy_tab.show(ui, state, actions),
             Tab::EditModel => self.edit_tab.show(ui, state, actions),
         }
         if state
@@ -88,8 +93,13 @@ impl App {
             ui.set_height(HEADER_HEIGHT);
             ui.label(theme::semibold("Stock Price Predictor", 17.0).color(Color32::WHITE));
             ui.add_space(24.0);
-            for (tab, title) in [(Tab::Stocks, "Stocks"), (Tab::EditModel, "Model settings")] {
+            for (tab, title) in [
+                (Tab::Stocks, "Stocks"),
+                (Tab::Strategies, "Strategies"),
+                (Tab::EditModel, "Model settings"),
+            ] {
                 if tab_button(ui, title, self.tab == tab) {
+                    self.strategy_tab.refresh();
                     self.tab = tab;
                 }
             }

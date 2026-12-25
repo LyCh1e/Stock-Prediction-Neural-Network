@@ -9,11 +9,12 @@ A modular neural network system that fetches stock data from **Yahoo Finance** (
 - **Yahoo Finance Integration**: Free, no API key needed — data fetched via `yfinance`
 - **Adaptive Learning**: Continues learning from new data on each update cycle
 - **Technical Indicators**: RSI, MACD, SMA (20/50), Bollinger Bands, Volume Ratio, Volatility, Momentum
+- **Trading Strategies**: 11 researched strategies that can be switched on, tuned, weighted and combined into every forecast, for all stocks or per stock
 - **Market Sentiment Analysis**: Bullish/bearish scoring across multiple indicator signals
 - **Model Persistence (JSON + CSV)**: Network weights, scaler params, and prediction history saved to `stock_models.json` / `stock_models_history.csv` after every train, predict, and update — model resumes from where it left off on next startup
 - **Accuracy Scoring**: Composite 0–100 score with letter grades (A+ → F) measuring price error, directional accuracy, and within-range hits
 - **Band Calibration**: Best/worst case bands are automatically widened using historical residuals from `prediction_score.xlsx` when ≥5 matched predictions are available, targeting a 75% in-range rate
-- **Native desktop UI (Rust, egui)**: Stocks and Model settings tabs, plus chart and score windows. Each forecast is drawn as a range strip: worst to best as a band, the average as a dot, today's price as the centre line
+- **Native desktop UI (Rust, egui)**: Stocks, Strategies and Model settings tabs, plus chart and score windows. Each forecast is drawn as a range strip: worst to best as a band, the average as a dot, today's price as the centre line
 - **Market Status Indicator**: Live color-coded label showing Pre-Market, Open, After-Hours, or Closed (US Eastern time)
 - **Interactive Charts**: Per-stock window with price history and forecast band; zoom, pan, box zoom and PNG export (to `charts/`); refreshes when a new prediction arrives
 - **Stock Filter**: Search bar in both the Stock Manager and Edit Model tabs to quickly filter tracked symbols by name
@@ -61,7 +62,8 @@ src/
   scoring.rs     - Composite 0-100 accuracy score
   market.rs      - US market session
   symbols.rs     - tracked_symbols.json
-  ui/            - theme, stocks tab, settings tab, chart, score and startup views
+  strategies.rs  - Strategy mixes, strategies.json
+  ui/            - theme, stocks, strategies and settings tabs, chart, score and startup views
 
 tests/           - Python regression tests
 worker.py        - Request loop and data/ML operations
@@ -72,6 +74,8 @@ ml/network.py                  - Two-layer neural network
 ml/trainer.py                  - Data preparation and training loop
 ml/predictor.py                - Prediction and scenario generation
 ml/calibration.py              - Band calibration from historical errors
+strategies/catalog.py          - The trading strategies and their signals
+strategies/mix.py              - Combining strategies and blending them into forecasts
 services/trading_service.py    - Data + ML orchestration for one symbol
 storage/                       - Model (json), history (csv) and Excel files
 
@@ -147,6 +151,7 @@ A prediction that is not a finite number is rejected, so a diverged model never 
 | `stock_models.json` | Network weights and scaler params per symbol |
 | `stock_models_history.csv` | Prediction log (Symbol, Date, Avg, Best, Worst) — up to 5 most recent entries per symbol |
 | `tracked_symbols.json` | Tracked symbols with lookback and epoch settings |
+| `strategies.json` | Strategy mixes: the shared one and those of single stocks (created on the first change) |
 
 ### Market Status Indicator
 
@@ -191,6 +196,39 @@ The header shows the current US market session based on Eastern time:
 
 ![Model settings](figures/edit_model.png)
 *Model settings tab for adjusting lookback and epoch settings per stock*
+
+### Strategies
+
+![Strategies](figures/strategies.png)
+*Strategies tab: signals and past results of each strategy for one stock*
+
+The Strategies tab holds one mix for all stocks; any stock can have its own instead. In a mix you choose:
+
+- **Which strategies** take part, with their settings and weights
+- **How they combine**: a weighted average (a strategy without a signal counts as zero), or agreement (a signal only when every strategy that has one points the same way)
+- **Their share of the forecast**, from the neural network alone (0%) to the strategies alone (100%); 50% by default
+
+Changes affect forecasts after "Apply to forecasts". Signals and past results update while you edit.
+
+| Strategy | Signal | In the default mix |
+|---|---|---|
+| Long-term trend | Above or below the 200-day average | Yes |
+| 12-month momentum | Direction of the past 252 days | Yes |
+| All-time high | Weekly close at a new high, 10 ATR trailing stop | |
+| Donchian breakout | Break of the 20-day range, exit on the 10-day range | |
+| 9/20 EMA cross | Fast average above or below the slow one | |
+| Internal bar strength | Close near the day's low (buy) or high (sell) | Yes |
+| RSI(2) pullback | Sharp dip in an uptrend | |
+| Multiple days down | Three falling days in an uptrend | Yes |
+| Bollinger reversal | Close outside the bands, traded against | |
+| Bear-market RSI | Sharp rally in a downtrend (sells only) | |
+| Chaikin money flow | Volume behind closes near the high or low | |
+
+The rules and evidence come from the [Arcane-Index](https://github.com/LyCh1e/Arcane-Index) finance wiki. It did not have the exact rules for Multiple days down and Bear-market RSI, so their defaults are assumptions. Its intraday, pairs, futures, options and crypto strategies are left out, as they need data this app does not have.
+
+How a forecast is blended: a unanimous signal expects a move of half the stock's typical daily move (20-day volatility), and no signal expects no change. The forecast is the weighted average of that price and the network's. The assumption of half a daily move is not from the research.
+
+**What to expect:** in a test on 300 past days of the six tracked stocks, the average next-day error was 3.7% for the network, 2.3% for the default 50% mix, 1.7% for the strategies alone and 1.5% when simply assuming no change. The mix is closer mainly because it stays near today's price; it got the direction right 54% of the time against 53% for the network. "Past 10 years" excludes trading costs.
 
 ### Scenario Generation
 
