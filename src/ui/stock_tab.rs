@@ -93,22 +93,21 @@ impl StockTab {
                     .margin(Margin::symmetric(8, 6)),
             );
             ui.add_space(8.0);
-            let label = ui.label("Lookback");
-            ui.add(
-                DragValue::new(&mut self.settings.lookback)
-                    .range(5..=30)
-                    .suffix(" days"),
-            )
-            .labelled_by(label.id);
+            let label = ui.label("Lookback:");
+            let lookback = DragValue::new(&mut self.settings.lookback);
+            theme::typed(ui, lookback.range(5..=30)).labelled_by(label.id);
+            ui.label("days");
             ui.add_space(8.0);
-            let label = ui.label("Epochs");
-            ui.add(DragValue::new(&mut self.settings.epochs).range(50..=500))
-                .labelled_by(label.id);
+            let label = ui.label("Epochs:");
+            let epochs = DragValue::new(&mut self.settings.epochs);
+            theme::typed(ui, epochs.range(50..=500)).labelled_by(label.id);
             ui.add_space(8.0);
-            let label = ui.label("Target");
-            ui.add(theme::target_field(&mut self.settings.target))
+            let label = ui.label("Target accuracy:");
+            ui.label("±");
+            theme::typed(ui, theme::target_field(&mut self.settings.target))
                 .labelled_by(label.id)
                 .on_hover_text(theme::TARGET_MEANING);
+            ui.label("%");
             ui.add_space(8.0);
 
             let entered = self.symbol.trim().to_uppercase();

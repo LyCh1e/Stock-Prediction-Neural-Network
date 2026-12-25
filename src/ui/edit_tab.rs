@@ -10,12 +10,12 @@ use super::{
 };
 use crate::{
     engine::Command,
-    model::{Dialog, Settings, State},
+    model::{Dialog, MAX_TARGET, Settings, State},
 };
 
 const COLUMNS: [Col; 7] = [
     Col::text("Symbol", 100.0),
-    Col::number("Target", 90.0),
+    Col::number("Target accuracy", 120.0),
     Col::number("Error", 90.0),
     Col::number("Lookback", 100.0),
     Col::number("Epochs", 80.0),
@@ -144,7 +144,7 @@ impl EditTab {
                 ui.visuals_mut().widgets.inactive.bg_fill = theme::LINE;
                 ui.visuals_mut().selection.bg_fill = theme::PETROL;
                 // Small targets matter most, so they get most of the slider.
-                let slider = Slider::new(target, 0.0..=100.0)
+                let slider = Slider::new(target, 0.0..=MAX_TARGET)
                     .logarithmic(true)
                     .smallest_positive(0.01)
                     .step_by(0.01)
@@ -152,8 +152,10 @@ impl EditTab {
                     .trailing_fill(true);
                 ui.add(slider).labelled_by(label.id);
             });
-            ui.add_sized([90.0, 32.0], theme::target_field(target))
+            ui.label("±");
+            ui.add_sized([70.0, 32.0], theme::target_field(target))
                 .labelled_by(label.id);
+            ui.label("%");
         });
         if let Some(p) = state.stock(&symbol).and_then(|s| s.prediction.as_ref()) {
             ui.label(theme::explain_error(
@@ -169,32 +171,39 @@ impl EditTab {
             ui,
             "Lookback",
             "How many past days the model uses to predict the next one.",
-            DragValue::new(lookback).range(3..=60).suffix(" days"),
+            DragValue::new(lookback).range(3..=60),
+            "days",
         );
         setting(
             ui,
             "Epochs",
             "How many times it may go over the data without getting closer before it stops.",
             DragValue::new(epochs).range(20..=1000),
+            "",
         );
         setting(
             ui,
             "Hidden layers",
             "More layers can learn more complex patterns, but also memorise old prices.",
             DragValue::new(layers).range(1..=4),
+            "",
         );
         setting(
             ui,
             "Nodes per layer",
             "Changing the layers or nodes starts the model from scratch.",
             DragValue::new(nodes).range(4..=256),
+            "",
         );
     }
 }
 
-fn setting(ui: &mut Ui, name: &str, meaning: &str, value: DragValue) {
+fn setting(ui: &mut Ui, name: &str, meaning: &str, value: DragValue, unit: &str) {
     let label = ui.label(theme::semibold(name, 14.0));
     ui.label(theme::muted(meaning));
-    ui.add_sized([110.0, 32.0], value).labelled_by(label.id);
+    ui.horizontal(|ui| {
+        ui.add_sized([110.0, 32.0], value).labelled_by(label.id);
+        ui.label(unit);
+    });
     ui.add_space(16.0);
 }
