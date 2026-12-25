@@ -180,8 +180,8 @@ The Excel files are in the `spreadsheets` folder. The app creates it when it sta
 
 | File | Contents |
 |------|---------|
-| `stock_models.json` | Network weights and scaler params per symbol |
-| `stock_models_history.csv` | Prediction log (Symbol, Date, Avg, Best, Worst) — up to 5 most recent entries per symbol |
+| `stock_models.json` | Network weights and scaler params: the 5 most recent versions per symbol, of which the newest is used |
+| `stock_models_history.csv` | Prediction log (Symbol, Date, Avg, Best, Worst) — the last prediction of each of the 5 most recent days per symbol |
 | `tracked_symbols.json` | Tracked symbols with their model settings |
 | `strategies.json` | Strategy mixes: the shared one and those of single stocks (created on the first change) |
 

@@ -7,7 +7,7 @@ import json
 import os
 import threading
 from datetime import datetime
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 import numpy as np
 
@@ -16,8 +16,10 @@ from ml.network import NeuralNetwork
 
 _LOCK = threading.Lock()   # module-level lock shared by all instances
 
+MAX_VERSIONS = 5   # per symbol
 
-# Persists NeuralNetwork weights and scaler parameters as JSON.
+
+# Persists the most recent versions of each NeuralNetwork and its scaler parameters as JSON.
 class JsonModelRepository(IModelRepository):
 
     def __init__(self, filepath: str = "stock_models.json") -> None:
@@ -27,7 +29,8 @@ class JsonModelRepository(IModelRepository):
     # IModelRepository implementation                                    #
     # ------------------------------------------------------------------ #
 
-    # Serialise model weights and scaler_params to JSON, writing atomically via a temp file.
+    # Add a version of the model to JSON, writing atomically via a temp file. The oldest ones are
+    # dropped. Nothing is written if the model is the same as the newest version.
     def save(self, symbol: str, model: NeuralNetwork, scaler_params: Dict) -> None:
         entry = {
             "timestamp":    datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -42,9 +45,13 @@ class JsonModelRepository(IModelRepository):
         try:
             with _LOCK:
                 all_models = self._read_all()
-                all_models[symbol] = entry
+                versions   = self._versions(all_models, symbol)
+                changing   = entry.keys() - {"timestamp"}
+                if versions and all(versions[-1].get(key) == entry[key] for key in changing):
+                    return
+                all_models[symbol] = [*versions, entry][-MAX_VERSIONS:]
                 with open(tmp, "w", encoding="utf-8") as fh:
-                    json.dump(all_models, fh, indent=2)
+                    json.dump(all_models, fh)
                 os.replace(tmp, self._filepath)
         except Exception as exc:
             if os.path.exists(tmp):
@@ -54,13 +61,13 @@ class JsonModelRepository(IModelRepository):
                     pass
             raise exc
 
-    # Read and return the saved entry for symbol from the JSON file, or None if absent.
+    # Read and return the newest version for symbol from the JSON file, or None if absent.
     def load(self, symbol: str) -> Optional[Dict]:
         if not os.path.exists(self._filepath):
             return None
         try:
-            all_models = self._read_all()
-            return all_models.get(symbol)
+            versions = self._versions(self._read_all(), symbol)
+            return versions[-1] if versions else None
         except Exception:
             return None
 
@@ -82,6 +89,12 @@ class JsonModelRepository(IModelRepository):
     # ------------------------------------------------------------------ #
     # Private                                                            #
     # ------------------------------------------------------------------ #
+
+    # Saved versions of symbol, oldest first. Older files hold a single one, not in a list.
+    @staticmethod
+    def _versions(all_models: Dict, symbol: str) -> List[Dict]:
+        versions = all_models.get(symbol, [])
+        return versions if isinstance(versions, list) else [versions]
 
     # Read and return the entire JSON file as a dict, or {} if it doesn't exist.
     def _read_all(self) -> Dict:

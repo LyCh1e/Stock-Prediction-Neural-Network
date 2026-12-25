@@ -14,8 +14,10 @@ from core.interfaces import IHistoryRepository
 
 _LOCK = threading.Lock()
 
+MAX_ENTRIES = 5   # per symbol, one for each day
 
-# Appends prediction history rows to a CSV file, one symbol per group.
+
+# Keeps the most recent predictions of each symbol in a CSV file.
 class CsvHistoryRepository(IHistoryRepository):
 
     def __init__(self, filepath: str = "stock_models_history.csv") -> None:
@@ -25,13 +27,13 @@ class CsvHistoryRepository(IHistoryRepository):
     # IHistoryRepository implementation                                  #
     # ------------------------------------------------------------------ #
 
-    # Write the latest 5 prediction rows for symbol to CSV, replacing any existing rows for that symbol.
+    # Write the most recent predictions for symbol to CSV, replacing any existing rows for that symbol.
     def save(self, symbol: str, pred_history: List[Dict]) -> None:
         if not pred_history:
             return
 
         rows = []
-        for p in pred_history:
+        for p in _most_recent(pred_history):
             try:
                 avg   = float(p["avg"])
                 best  = float(p["best"])
@@ -103,6 +105,12 @@ class CsvHistoryRepository(IHistoryRepository):
                     "best":  best,
                     "worst": worst,
                 })
-            return records
+            return _most_recent(records)
         except Exception:
             return []
+
+
+# The last prediction of each day, for the latest MAX_ENTRIES days, oldest first.
+def _most_recent(history: List[Dict]) -> List[Dict]:
+    by_day = {entry["date"].date(): entry for entry in sorted(history, key=lambda e: e["date"])}
+    return list(by_day.values())[-MAX_ENTRIES:]
