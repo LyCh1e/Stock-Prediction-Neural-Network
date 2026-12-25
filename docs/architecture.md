@@ -32,7 +32,7 @@ flowchart LR
     WC <-- "JSON lines over<br/>stdin and stdout" --> BE
     DA <--> Y(["Yahoo Finance"])
     EN <--> F1[("tracked_symbols.json<br/>strategies.json")]
-    FI <--> F2[("stock_models.json<br/>stock_models_history.csv<br/>Excel files")]
+    FI <--> F2[("stock_models.json<br/>stock_models_history.csv<br/>spreadsheets/*.xlsx")]
 ```
 
 ## From prices to a forecast

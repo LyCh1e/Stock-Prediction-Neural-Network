@@ -26,14 +26,6 @@ from typing import Any, Callable, Dict, List
 
 _PACKAGES = ["numpy", "pandas", "requests", "yfinance", "openpyxl"]
 
-_DATA_FILES = [
-    ("prediction_score.xlsx",    "Score Data"),
-    ("stock_data.xlsx",          "Sheet1"),
-    ("stock_models_history.csv", None),
-    ("stock_models.json",        None),
-    ("stock_predictions.xlsx",   "Sheet1"),
-]
-
 _MAX_WORKERS = 8
 
 
@@ -78,13 +70,27 @@ def check_packages(_: Dict) -> List[Dict]:
     return results
 
 
+# Create the data files that are missing. Workbooks from before they had their own folder are moved there.
 def ensure_files(_: Dict) -> List[Dict]:
     from openpyxl import Workbook
+    from storage.excel_exporter import PREDICTIONS_FILE, SCORES_FILE, STOCK_DATA_FILE
 
+    data_files = [
+        (SCORES_FILE,                "Score Data"),
+        (STOCK_DATA_FILE,            "Sheet1"),
+        ("stock_models_history.csv", None),
+        ("stock_models.json",        None),
+        (PREDICTIONS_FILE,           "Sheet1"),
+    ]
     results = []
-    for path, sheet in _DATA_FILES:
+    for path, sheet in data_files:
         state = "ok"
         try:
+            folder, name = os.path.split(path)
+            if folder:
+                os.makedirs(folder, exist_ok=True)
+                if os.path.exists(name) and not os.path.exists(path):
+                    os.replace(name, path)
             if not os.path.exists(path):
                 state = "new"
                 if path.endswith(".xlsx"):

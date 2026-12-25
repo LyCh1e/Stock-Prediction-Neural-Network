@@ -12,9 +12,10 @@ import pandas as pd
 
 _LOCK = threading.Lock()
 
-STOCK_DATA_FILE  = "stock_data.xlsx"
-PREDICTIONS_FILE = "stock_predictions.xlsx"
-SCORES_FILE      = "prediction_score.xlsx"
+FOLDER           = "spreadsheets"
+STOCK_DATA_FILE  = f"{FOLDER}/stock_data.xlsx"
+PREDICTIONS_FILE = f"{FOLDER}/stock_predictions.xlsx"
+SCORES_FILE      = f"{FOLDER}/prediction_score.xlsx"
 
 
 # Exports OHLCV history, prediction scenarios, and daily scores to Excel files.

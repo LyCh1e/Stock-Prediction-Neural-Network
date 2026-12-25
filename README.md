@@ -13,7 +13,6 @@ A modular neural network system that fetches stock data from **Yahoo Finance** (
 - **Market Sentiment Analysis**: Bullish/bearish scoring across multiple indicator signals
 - **Model Persistence (JSON + CSV)**: Network weights, scaler params, and prediction history saved to `stock_models.json` / `stock_models_history.csv` after every train, predict, and update — model resumes from where it left off on next startup
 - **Accuracy Scoring**: Composite 0–100 score with letter grades (A+ → F) measuring price error, directional accuracy, and within-range hits
-- **Band Calibration**: Best/worst case bands are automatically widened using historical residuals from `prediction_score.xlsx` when ≥5 matched predictions are available, targeting a 75% in-range rate
 - **Native desktop UI (Rust, egui)**: Stocks, Strategies and Model settings tabs, plus chart and score windows. Each forecast is drawn as a range strip: worst to best as a band, the average as a dot, today's price as the centre line
 - **Market Status Indicator**: Live color-coded label showing Pre-Market, Open, After-Hours, or Closed (US Eastern time)
 - **Interactive Charts**: Per-stock window with price history and forecast band; zoom, pan, box zoom and PNG export (to `charts/`); refreshes when a new prediction arrives
@@ -76,6 +75,7 @@ src/
   ui/            - theme, stocks, strategies and settings tabs, chart, score and startup views
 
 tests/           - Python regression tests
+spreadsheets/    - Excel files written by the app
 worker.py        - Request loop and data/ML operations
 core/interfaces.py             - Abstract base classes for the fetcher and repositories
 data/fetcher.py                - Yahoo Finance data fetcher
@@ -167,6 +167,8 @@ update            fetch, train on if a new day or target makes it worthwhile, pr
 A prediction that is not a finite number is rejected, so a diverged model never overwrites the saved weights.
 
 ### Excel File Layout
+
+The Excel files are in the `spreadsheets` folder. The app creates it when it starts, and moves files there that an older version left in the project folder.
 
 | File | Contents |
 |------|---------|
