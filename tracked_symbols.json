@@ -1,26 +1,44 @@
 {
   "SPY": {
     "lookback": 20,
-    "epochs": 300
+    "epochs": 300,
+    "target": 0.5,
+    "layers": 1,
+    "nodes": 30
   },
   "AAPL": {
     "lookback": 40,
-    "epochs": 200
+    "epochs": 200,
+    "target": 0.5,
+    "layers": 1,
+    "nodes": 30
   },
   "MSFT": {
     "lookback": 40,
-    "epochs": 300
+    "epochs": 300,
+    "target": 0.5,
+    "layers": 1,
+    "nodes": 30
   },
   "AMZN": {
     "lookback": 20,
-    "epochs": 200
+    "epochs": 200,
+    "target": 0.5,
+    "layers": 1,
+    "nodes": 30
   },
   "META": {
     "lookback": 30,
-    "epochs": 250
+    "epochs": 250,
+    "target": 0.5,
+    "layers": 1,
+    "nodes": 30
   },
   "NVDA": {
     "lookback": 30,
-    "epochs": 300
+    "epochs": 300,
+    "target": 0.5,
+    "layers": 1,
+    "nodes": 30
   }
 }
