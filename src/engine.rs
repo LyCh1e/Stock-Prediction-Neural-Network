@@ -48,6 +48,8 @@ pub enum Command {
         symbol: String,
         settings: Settings,
     },
+    /// Use one target, in percent, for every stock.
+    SetTarget(f64),
     /// Change the mix of one stock, or the shared one without a symbol. `mix: None` makes the
     /// stock follow the shared mix again.
     SetStrategies {
@@ -418,6 +420,14 @@ impl Engine {
                     stock.settings = settings;
                 }
                 self.save_symbols();
+                self.enqueue(&symbol, Job::Train);
+            }
+            Command::SetTarget(target) => {
+                for stock in &mut self.state().stocks {
+                    stock.settings.target = target;
+                }
+                self.save_symbols();
+                self.enqueue_all(Job::Update);
             }
             Command::SetStrategies { symbol, mix } => self.set_strategies(symbol, mix),
             Command::EvaluateStrategies { symbol, mix } => {
@@ -561,23 +571,29 @@ impl Engine {
             }
             let settings = stock.settings;
             let mix = &state.strategies.mix_for(symbol).clone();
-            let (method, params) = match job {
+            let params = json!({
+                "symbol": symbol,
+                "lookback": settings.lookback,
+                "epochs": settings.epochs,
+                "target": settings.target,
+                "layers": settings.layers,
+                "nodes": settings.nodes,
+                "strategies": mix,
+            });
+            let method = match job {
                 Job::Train => {
                     stock.status = StockStatus::Training;
-                    (
-                        "train",
-                        json!({"symbol": symbol, "lookback": settings.lookback, "epochs": settings.epochs, "strategies": mix}),
-                    )
+                    "train"
                 }
                 Job::Predict => {
                     state.status = format!("Predicting {symbol}…");
-                    ("predict", json!({"symbol": symbol, "strategies": mix}))
+                    "predict"
                 }
                 Job::Update => {
                     state.status = format!("Updating {symbol}…");
-                    ("update", json!({"symbol": symbol, "strategies": mix}))
+                    "update"
                 }
-                Job::RefreshData => ("refresh_data", json!({"symbol": symbol})),
+                Job::RefreshData => "refresh_data",
             };
             drop(guard);
 

@@ -1,95 +1,81 @@
-# Pure two-layer neural network: forward/backward pass, weight updates, uncertainty estimation.
+# Pure feed-forward neural network: forward/backward pass, weight updates, uncertainty estimation.
 # No data fetching, no persistence, no orchestration.
 
 from __future__ import annotations
-from typing import Tuple
+
+from typing import List, Sequence, Tuple
+
 import numpy as np
 
+OUTPUTS = 5   # open, high, low, close, volume
 
-# Two-layer network: Input → Hidden (ReLU) → Output (5: open, high, low, close, volume).
+
+# Input → any number of hidden layers (ReLU) → output (linear), trained with Adam on MSE loss.
 class NeuralNetwork:
 
     def __init__(
         self,
-        input_size: int = 50,
-        hidden_size: int = 30,
-        learning_rate: float = 0.001,
+        input_size: int,
+        hidden_sizes: Sequence[int],
+        learning_rate: float = 0.0001,
     ) -> None:
         self.input_size    = input_size
-        self.hidden_size   = hidden_size
+        self.hidden_sizes  = tuple(hidden_sizes)
         self.learning_rate = learning_rate
 
-        # He initialisation for ReLU layers
-        self.W1 = np.random.randn(input_size, hidden_size) * np.sqrt(2.0 / input_size)
-        self.b1 = np.zeros((1, hidden_size))
-        self.W2 = np.random.randn(hidden_size, 5) * np.sqrt(2.0 / hidden_size)
-        self.b2 = np.zeros((1, 5))
+        sizes = [input_size, *self.hidden_sizes, OUTPUTS]
+        # He initialisation for ReLU layers. The output layer starts at zero.
+        self.weights: List[np.ndarray] = [
+            np.random.randn(a, b) * np.sqrt(2.0 / a) for a, b in zip(sizes[:-2], sizes[1:-1])
+        ] + [np.zeros((sizes[-2], OUTPUTS))]
+        self.biases: List[np.ndarray] = [np.zeros((1, size)) for size in sizes[1:]]
 
-        self.losses:            list = []
-        self.prediction_errors: list = []
+        self._step    = 0
+        self._moments = [(np.zeros_like(p), np.zeros_like(p)) for p in self._parameters()]
+
+    def _parameters(self) -> List[np.ndarray]:
+        return self.weights + self.biases
+
+    # A network with the same weights and a fresh optimiser.
+    def copy(self) -> NeuralNetwork:
+        other = NeuralNetwork(self.input_size, self.hidden_sizes, self.learning_rate)
+        other.weights = [w.copy() for w in self.weights]
+        other.biases  = [b.copy() for b in self.biases]
+        return other
 
     # ------------------------------------------------------------------ #
     # Forward / Backward                                                 #
     # ------------------------------------------------------------------ #
 
-    # Run input through W1→ReLU→W2; return z1, a1, and output so backward() can reuse them.
-    def forward(self, X: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-        z1     = np.dot(X, self.W1) + self.b1
-        a1     = self._relu(z1)
-        output = np.dot(a1, self.W2) + self.b2
-        return z1, a1, output
+    # Values entering each layer, followed by the output.
+    def forward(self, X: np.ndarray) -> List[np.ndarray]:
+        values = [X]
+        for i, (w, b) in enumerate(zip(self.weights, self.biases)):
+            z = values[-1] @ w + b
+            values.append(z if i == len(self.weights) - 1 else np.maximum(0, z))
+        return values
 
-    # Backpropagate MSE loss via chain rule and update W1/b1/W2/b2.
-    # Halves the learning rate for this step if the last 10 losses are highly variable.
-    def backward(
-        self,
-        X: np.ndarray,
-        y: np.ndarray,
-        z1: np.ndarray,
-        a1: np.ndarray,
-        output: np.ndarray,
-    ) -> None:
-        m = X.shape[0]
-
-        dL_doutput = 2 * (output - y) / m
-        dL_dW2     = np.dot(a1.T, dL_doutput)
-        dL_db2     = np.sum(dL_doutput, axis=0, keepdims=True)
-
-        dL_da1 = np.dot(dL_doutput, self.W2.T)
-        dL_dz1 = dL_da1 * self._relu_derivative(z1)
-        dL_dW1 = np.dot(X.T, dL_dz1)
-        dL_db1 = np.sum(dL_dz1, axis=0, keepdims=True)
-
-        # Adaptive learning rate — reduce if loss is highly variable
-        lr = self.learning_rate
-        if len(self.losses) > 10:
-            recent = self.losses[-10:]
-            if np.std(recent) > np.mean(recent) * 0.5:
-                lr *= 0.5
-
-        self.W2 -= lr * dL_dW2
-        self.b2 -= lr * dL_db2
-        self.W1 -= lr * dL_dW1
-        self.b1 -= lr * dL_db1
-
-    # ------------------------------------------------------------------ #
-    # Training helpers                                                   #
-    # ------------------------------------------------------------------ #
-
-    # Run one forward+backward pass, record the MSE loss, and return it.
+    # Backpropagate the MSE loss and update all layers. Returns the loss before the update.
     def train_step(self, X: np.ndarray, y: np.ndarray) -> float:
-        z1, a1, output = self.forward(X)
-        loss = float(np.mean((output - y) ** 2))
-        self.losses.append(loss)
-        self.backward(X, y, z1, a1, output)
-        return loss
+        values = self.forward(X)
+        error  = values[-1] - y
+        delta  = 2 * error / len(X)
+        weight_gradients, bias_gradients = [], []
+        for i in reversed(range(len(self.weights))):
+            weight_gradients.insert(0, values[i].T @ delta)
+            bias_gradients.insert(0, delta.sum(axis=0, keepdims=True))
+            if i > 0:
+                delta = (delta @ self.weights[i].T) * (values[i] > 0)
+        self._adam(weight_gradients + bias_gradients)
+        return float(np.mean(error ** 2))
 
-    # Run one forward+backward pass on new data for online/adaptive learning; records MAE.
-    def incremental_update(self, X_new: np.ndarray, y_new: np.ndarray) -> None:
-        z1, a1, output = self.forward(X_new)
-        self.backward(X_new, y_new, z1, a1, output)
-        error = float(np.mean(np.abs(output - y_new)))
-        self.prediction_errors.append(error)
+    def _adam(self, gradients: List[np.ndarray], decay1=0.9, decay2=0.999) -> None:
+        self._step += 1
+        rate = self.learning_rate * np.sqrt(1 - decay2 ** self._step) / (1 - decay1 ** self._step)
+        for parameter, gradient, (mean, square) in zip(self._parameters(), gradients, self._moments):
+            mean   += (1 - decay1) * (gradient - mean)
+            square += (1 - decay2) * (gradient ** 2 - square)
+            parameter -= rate * mean / (np.sqrt(square) + 1e-8)
 
     # ------------------------------------------------------------------ #
     # Inference                                                          #
@@ -97,30 +83,12 @@ class NeuralNetwork:
 
     # Run a forward pass and return the output array (point estimate, no uncertainty).
     def predict(self, X: np.ndarray) -> np.ndarray:
-        _, _, output = self.forward(X)
-        return output
+        return self.forward(X)[-1]
 
     # Run num_samples noisy forward passes via Monte Carlo; return (mean, std) across samples.
     def predict_with_uncertainty(
         self, X: np.ndarray, num_samples: int = 100
     ) -> Tuple[np.ndarray, np.ndarray]:
-        preds = []
-        for _ in range(num_samples):
-            _, _, output = self.forward(X)
-            preds.append(output + np.random.normal(0, 0.02, output.shape))
-        preds = np.array(preds)
+        output = self.predict(X)
+        preds  = output + np.random.normal(0, 0.02, (num_samples, *output.shape))
         return np.mean(preds, axis=0), np.std(preds, axis=0)
-
-    # ------------------------------------------------------------------ #
-    # Activation functions                                               #
-    # ------------------------------------------------------------------ #
-
-    # Clamp negatives to zero element-wise (ReLU activation).
-    @staticmethod
-    def _relu(x: np.ndarray) -> np.ndarray:
-        return np.maximum(0, x)
-
-    # Return 1 where x > 0, else 0 — gates gradients during backprop (ReLU derivative).
-    @staticmethod
-    def _relu_derivative(x: np.ndarray) -> np.ndarray:
-        return (x > 0).astype(float)

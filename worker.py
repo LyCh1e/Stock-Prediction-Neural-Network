@@ -54,15 +54,13 @@ class Channel:
         self.send({"event": kind, "message": message})
 
 
-# Live state of one trained symbol. `lookback` is the value the network was trained with,
-# so editing a symbol's settings cannot desynchronise it from the weights.
+# Live state of one trained symbol. The learner keeps the lookback it was created with, so
+# editing a symbol's settings cannot desynchronise it from the weights.
 @dataclass
 class Session:
-    network:       Any
-    scaler_params: Dict
-    lookback:      int
-    raw_df:        Any
-    prediction:    Dict
+    learner:    Any
+    raw_df:     Any
+    prediction: Dict
 
 
 # ---------------------------------------------------------------------- #
@@ -117,9 +115,8 @@ class Backend:
         from storage.history_repository import CsvHistoryRepository
         from storage.model_repository import JsonModelRepository
 
-        trainer = ModelTrainer()
         self._channel  = channel
-        self._service  = StockTradingService(YahooFinanceFetcher(), trainer, StockPredictor(trainer))
+        self._service  = StockTradingService(YahooFinanceFetcher(), StockPredictor(ModelTrainer()))
         self._models   = JsonModelRepository()
         self._history  = CsvHistoryRepository()
         self._exporter = ExcelExporter()
@@ -130,57 +127,36 @@ class Backend:
         # Workbooks are updated read-modify-write, so every access is serialised here.
         self.excel_lock = threading.Lock()
 
-    # Fetch data, train (or resume from saved weights), predict and persist.
+    # Fetch data, start or resume the network, train, predict and persist.
     def train(self, params: Dict) -> Dict:
-        from ml.network import NeuralNetwork
+        from ml.learner import Learner
 
-        symbol, lookback, epochs = params["symbol"], params["lookback"], params["epochs"]
+        symbol = params["symbol"]
         with self._symbol_locks[symbol]:
-            network = NeuralNetwork(input_size=lookback * 12, hidden_size=30)
-            # Only the weights are resumed. Training rescales to current prices, so predictions
-            # must use the scaler it returns, not the one saved with the weights.
-            if self._models.restore_weights(symbol, network) is not None:
-                self._channel.event("status", f"Updating {symbol} (resumed from saved model)…")
-                _, raw_df, scaler_params = self._service.train(
-                    symbol, network, epochs=max(20, epochs // 5), lookback_window=lookback
-                )
-            else:
-                self._channel.event("status", f"Training {symbol} from scratch…")
-                _, raw_df, scaler_params = self._service.train(
-                    symbol, network, epochs=epochs, lookback_window=lookback
-                )
-
-            result = self._predict_and_save(
-                symbol, Session(network, scaler_params, lookback, raw_df, {}), params.get("strategies")
-            )
+            learner = Learner(params["lookback"], [params["nodes"]] * params["layers"])
+            resumed = learner.resume(self._models, symbol)
+            action  = "Updating {} (resumed from saved model)…" if resumed else "Training {} from scratch…"
+            self._channel.event("status", action.format(symbol))
+            raw_df  = self._service.fetch_data(symbol)
+            result  = self._learn_and_predict(symbol, learner, raw_df, params)
             self._save_stock_data(symbol, raw_df)
             result["history"] = _history_to_json(self._history.load(symbol))
             return result
 
     # Fetch fresh data and predict with the current network.
     def predict(self, params: Dict) -> Dict:
-        symbol = params["symbol"]
-        with self._symbol_locks[symbol]:
-            session = self._session(symbol)
-            raw_df  = self._service.fetch_data(symbol)
-            return self._predict_and_save(
-                symbol, Session(session.network, session.scaler_params, session.lookback, raw_df, {}),
-                params.get("strategies"),
-            )
+        return self._refresh(params, learn=False)
 
-    # One incremental learning step, then predict.
+    # Fetch fresh data, train on unless there is nothing left to gain, then predict.
     def update(self, params: Dict) -> Dict:
+        return self._refresh(params, learn=True)
+
+    def _refresh(self, params: Dict, learn: bool) -> Dict:
         symbol = params["symbol"]
         with self._symbol_locks[symbol]:
-            session = self._session(symbol)
-            self._service.adaptive_update(
-                symbol, session.network, session.scaler_params, lookback_window=session.lookback
-            )
-            raw_df = self._service.fetch_data(symbol)
-            return self._predict_and_save(
-                symbol, Session(session.network, session.scaler_params, session.lookback, raw_df, {}),
-                params.get("strategies"),
-            )
+            learner = self._session(symbol).learner
+            raw_df  = self._service.fetch_data(symbol)
+            return self._learn_and_predict(symbol, learner, raw_df, params, learn)
 
     # Fetch fresh OHLCV data and save it to stock_data.xlsx.
     def refresh_data(self, params: Dict) -> Dict:
@@ -272,14 +248,28 @@ class Backend:
         recent = recent_df[columns].dropna()
         return pd.concat([history[history.index < recent.index[0]], recent])
 
-    # Predict from the session's data, then make it the live session and save its weights.
-    def _predict_and_save(self, symbol: str, session: Session, mix: Dict | None) -> Dict:
-        history    = self._price_history(symbol, session.raw_df) if mix else None
+    # Train, forecast, and make the result the live session. Saves the weights.
+    def _learn_and_predict(self, symbol: str, learner, raw_df, params: Dict, learn: bool = True) -> Dict:
+        from data.indicators import TechnicalIndicators
+        from ml.learner import HISTORY_DAYS
+        from ml.scenario_range import apply_range
+
+        history = self._price_history(symbol, raw_df)
+        # Some extra days let the indicators settle before the first one that counts.
+        recent  = TechnicalIndicators.calculate(history.iloc[-HISTORY_DAYS - 50:].copy(), min_window=5)
+        target  = params["target"] / 100
+        if learn:
+            before = learner.state
+            learner.learn(recent, params["epochs"], target)
+            if learner.state != before and learner.state != "improving":
+                reason = "target reached" if learner.state == "reached" else "more training no longer helps"
+                self._channel.event("log", f"{symbol}: {reason}, average error {learner.error * 100:.2f}%")
+
         prediction = self._service.predict(
-            symbol, session.raw_df, session.network, session.scaler_params,
-            lookback_window=session.lookback, history=history, mix=mix,
+            symbol, recent, learner.network, learner.scaler_params, lookback_window=learner.lookback,
+            history=history, mix=params.get("strategies"), error=learner.error,
         )
-        prediction = self._calibrate(symbol, prediction)
+        prediction = apply_range(prediction, target)
         scenarios  = prediction["scenarios"]
         summary = {
             "current_price":  prediction["current_price"],
@@ -291,39 +281,21 @@ class Backend:
             "worst":          scenarios["worst_case"]["close"],
             "network":        prediction["network_close"],
             "strategy_score": prediction.get("strategy", {}).get("score"),
+            "error":          learner.error,
+            "no_change":      learner.no_change,
+            "learning":       learner.state,
         }
-        if not all(math.isfinite(summary[k]) for k in ("current_price", "confidence", "best", "avg", "worst")):
+        numbers = ("current_price", "confidence", "best", "avg", "worst", "error")
+        if not all(math.isfinite(summary[k]) for k in numbers):
             raise ValueError("model produced a non-finite prediction; nothing was saved")
 
-        session.prediction = prediction
-        self._sessions[symbol] = session
-        try:
-            self._models.save(symbol, session.network, session.scaler_params)
-            self._channel.event("log", f"{symbol}: model saved")
-        except Exception as exc:
-            self._channel.event("log", f"Warning: could not save model for {symbol}: {exc}")
-        return {"prediction": summary, "closes": _closes_to_json(session.raw_df)}
-
-    # Widen the best/worst bands from historical errors when enough scored predictions exist.
-    def _calibrate(self, symbol: str, prediction: Dict) -> Dict:
-        from ml.calibration import apply_calibration, load_calibration
-        from storage.excel_exporter import SCORES_FILE
-
-        with self.excel_lock:
-            calibration = load_calibration(symbol, SCORES_FILE)
-        if calibration is None:
-            return prediction
-        try:
-            calibrated = apply_calibration(prediction, calibration)
-        except Exception as exc:
-            self._channel.event("log", f"{symbol}: calibration skipped — {exc}")
-            return prediction
-        self._channel.event(
-            "log",
-            f"{symbol}: bands calibrated from {calibration['n']} historical predictions "
-            f"(in-range rate {calibration['in_range_rate'] * 100:.0f}%)",
-        )
-        return calibrated
+        self._sessions[symbol] = Session(learner, raw_df, prediction)
+        if learn:
+            try:
+                self._models.save(symbol, learner.network, learner.scaler_params)
+            except Exception as exc:
+                self._channel.event("log", f"Warning: could not save model for {symbol}: {exc}")
+        return {"prediction": summary, "closes": _closes_to_json(raw_df)}
 
 
 # ---------------------------------------------------------------------- #

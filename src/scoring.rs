@@ -179,8 +179,7 @@ pub fn letter_grade(score: f64) -> &'static str {
         .map_or("F", |(_, grade)| grade)
 }
 
-/// Rows for one sheet of `prediction_score.xlsx`. The "In Range" values and column names
-/// are also read back by `ml/calibration.py`.
+/// Rows for one sheet of `prediction_score.xlsx`.
 pub fn sheet_rows(report: &ScoreReport) -> Value {
     let yes_no = |b: bool| if b { "Yes" } else { "No" };
     report

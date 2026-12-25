@@ -32,14 +32,11 @@ class JsonModelRepository(IModelRepository):
         entry = {
             "timestamp":    datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "input_size":   int(model.input_size),
-            "hidden_size":  int(model.hidden_size),
+            "hidden_sizes": list(model.hidden_sizes),
             "lr":           float(model.learning_rate),
-            "final_loss":   float(model.losses[-1]) if model.losses else None,
             "scaler_params": scaler_params,
-            "W1": model.W1.tolist(),
-            "b1": model.b1.tolist(),
-            "W2": model.W2.tolist(),
-            "b2": model.b2.tolist(),
+            "weights": [w.tolist() for w in model.weights],
+            "biases":  [b.tolist() for b in model.biases],
         }
         tmp = self._filepath + ".tmp"
         try:
@@ -67,20 +64,19 @@ class JsonModelRepository(IModelRepository):
         except Exception:
             return None
 
-    # Load saved weights into model in-place; return scaler_params or None on shape mismatch/missing.
+    # Load saved weights into model in-place; return scaler_params, or None if they are missing or the
+    # network has another shape (as do files from before it had adjustable layers).
     def restore_weights(self, symbol: str, model: NeuralNetwork) -> Optional[Dict]:
         entry = self.load(symbol)
         if entry is None:
             return None
 
-        saved_input_size = entry.get("input_size", -1)
-        if saved_input_size != model.input_size:
+        shape = (entry.get("input_size"), tuple(entry.get("hidden_sizes", ())))
+        if shape != (model.input_size, model.hidden_sizes):
             return None
 
-        model.W1 = np.array(entry["W1"])
-        model.b1 = np.array(entry["b1"])
-        model.W2 = np.array(entry["W2"])
-        model.b2 = np.array(entry["b2"])
+        model.weights = [np.array(w) for w in entry["weights"]]
+        model.biases  = [np.array(b) for b in entry["biases"]]
         return entry.get("scaler_params", {})
 
     # ------------------------------------------------------------------ #

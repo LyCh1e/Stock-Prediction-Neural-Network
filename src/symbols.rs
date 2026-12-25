@@ -48,16 +48,11 @@ mod tests {
                     "SPY".to_owned(),
                     Settings {
                         lookback: 20,
-                        epochs: 300
+                        epochs: 300,
+                        ..Settings::default()
                     }
                 ),
-                (
-                    "AAPL".to_owned(),
-                    Settings {
-                        lookback: 10,
-                        epochs: 200
-                    }
-                ),
+                ("AAPL".to_owned(), Settings::default()),
             ]
         );
 

@@ -12,18 +12,19 @@ use super::{
 };
 use crate::{
     engine::Command,
-    model::{Prediction, Settings, State, Stock, StockStatus},
+    model::{Learning, Prediction, Settings, State, Stock, StockStatus},
 };
 
-const COLUMNS: [Col; 9] = [
+const COLUMNS: [Col; 10] = [
     Col::text("Symbol", 84.0),
     Col::number("Price", 92.0),
-    Col::text("Last 6 months", 140.0),
+    Col::text("Last 6 months", 120.0),
     Col::rest("Next-day range"),
     Col::number("Forecast", 88.0),
     Col::text("Signal", 112.0),
     Col::text("Sentiment", 116.0),
     Col::number("Confidence", 92.0),
+    Col::number("Error", 72.0),
     Col::text("Status", 110.0),
 ];
 
@@ -104,6 +105,11 @@ impl StockTab {
             ui.add(DragValue::new(&mut self.settings.epochs).range(50..=500))
                 .labelled_by(label.id);
             ui.add_space(8.0);
+            let label = ui.label("Target");
+            ui.add(theme::target_field(&mut self.settings.target))
+                .labelled_by(label.id)
+                .on_hover_text(theme::TARGET_MEANING);
+            ui.add_space(8.0);
 
             let entered = self.symbol.trim().to_uppercase();
             let submitted = symbol.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
@@ -158,8 +164,15 @@ impl StockTab {
                 row.cell(signal(&p.recommendation));
                 row.cell(p.sentiment.replace("Very B", "Very b"));
                 row.cell(format!("{:.0}%", p.confidence * 100.0));
+                row.widget(|ui| {
+                    let reached = p.learning == Learning::Reached;
+                    let color = if reached { theme::UP } else { theme::MUTED };
+                    let text = RichText::new(format!("{:.2}%", p.error * 100.0)).color(color);
+                    ui.add(eframe::egui::Label::new(text).selectable(false))
+                        .on_hover_text(theme::explain_error(p, stock.settings.target));
+                });
             } else {
-                (0..7).for_each(|_| row.cell(""));
+                (0..8).for_each(|_| row.cell(""));
             }
             row.widget(|ui| status(ui, &stock.status));
 

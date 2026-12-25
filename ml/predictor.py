@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import numpy as np
 import pandas as pd
@@ -30,6 +30,7 @@ class StockPredictor:
         sentiment: Dict,
         lookback_window: int,
         include_scenarios: bool = True,
+        error: Optional[float] = None,
     ) -> Dict:
         df = ensure_indicators(df, lookback_window)
         df_feat = df[_FEATURE_COLS].copy().dropna()
@@ -43,9 +44,9 @@ class StockPredictor:
         X_pred = self._build_input(df_feat, scaler_params, lookback_window)
         pred_mean, pred_std = network.predict_with_uncertainty(X_pred, num_samples=100)
 
-        pred_denorm     = self._trainer.denormalize(pred_mean, scaler_params)
-        std_scale       = np.array([scaler_params[c]["std"] for c in ["open", "high", "low", "close", "volume"]])
-        pred_std_denorm = pred_std * std_scale
+        last_values     = df_feat.iloc[-1:, :5].to_numpy(float)
+        pred_denorm     = self._trainer.denormalize(pred_mean, scaler_params, last_values)
+        pred_std_denorm = self._trainer.denormalize(pred_std, scaler_params, last_values) - last_values
 
         open_pred     = pred_denorm[0, 0]
         high_pred     = pred_denorm[0, 1]
@@ -90,7 +91,7 @@ class StockPredictor:
                 open_pred, volume_pred, close_uncert, sentiment, df
             )
             result["confidence"]            = self._calculate_confidence(
-                df, sentiment, close_uncert, lookback_window, network
+                df, sentiment, close_uncert, lookback_window, error
             )
             result["technical_indicators"]  = self._get_technical_indicators(df)
 
@@ -191,14 +192,14 @@ class StockPredictor:
     # Private: confidence calculation                                    #
     # ------------------------------------------------------------------ #
 
-    # Average several confidence factors (data freshness, uncertainty, volatility, loss) into one score.
+    # Average several confidence factors (data freshness, uncertainty, volatility, error) into one score.
     def _calculate_confidence(
         self,
         df: pd.DataFrame,
         sentiment: Dict,
         uncertainty: float,
         lookback_window: int,
-        network: NeuralNetwork,
+        error: Optional[float],
     ) -> float:
         factors: List[float] = []
 
@@ -216,9 +217,9 @@ class StockPredictor:
         if "confidence" in sentiment:
             factors.append(float(sentiment["confidence"]))
 
-        if network.losses:
-            loss = network.losses[-1]
-            factors.append(0.90 if loss < 0.01 else 0.80 if loss < 0.05 else 0.70 if loss < 0.10 else 0.60)
+        # Average miss on days the network has not learned from.
+        if error is not None:
+            factors.append(0.90 if error < 0.005 else 0.80 if error < 0.01 else 0.70 if error < 0.02 else 0.60)
 
         confidence = float(np.mean(factors)) if factors else 0.7
         return max(0.50, min(0.95, confidence))
@@ -299,7 +300,7 @@ class StockPredictor:
     # ------------------------------------------------------------------ #
 
     # Normalise the last lookback_window rows into a (1, N) input, laid out day by day
-    # exactly as ModelTrainer._make_sequences lays out the training windows.
+    # exactly as ModelTrainer.sequences lays out the training windows.
     @staticmethod
     def _build_input(
         df_feat: pd.DataFrame, scaler_params: Dict, lookback_window: int
