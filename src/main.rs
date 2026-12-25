@@ -1,6 +1,7 @@
 //! Stock Price Predictor: Rust UI and process orchestration on top of the Python data/ML worker.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod bundle;
 mod console;
 mod engine;
 mod market;
@@ -11,12 +12,12 @@ mod symbols;
 mod ui;
 mod worker;
 
-use std::{env, path::PathBuf};
+use std::{env, fs, path::PathBuf};
 
 use eframe::egui::ViewportBuilder;
 
 fn main() -> eframe::Result {
-    let Some(project_dir) = find_project_dir() else {
+    let Some(project_dir) = find_project_dir().or_else(own_data_dir) else {
         console::show_error(&format!(
             "{} was not found. Keep the program in the project folder, next to the other files.",
             worker::SCRIPT
@@ -45,6 +46,12 @@ fn main() -> eframe::Result {
         console::show_error(&format!("The window could not be opened: {err}"));
     }
     result
+}
+
+/// Where the program keeps its data when it is used on its own, with the Python part inside.
+fn own_data_dir() -> Option<PathBuf> {
+    let dir = env::home_dir()?.join("Stock Price Predictor");
+    (bundle::exists() && fs::create_dir_all(&dir).is_ok()).then_some(dir)
 }
 
 /// The directory holding the worker script and data files: the current one or a parent of the

@@ -17,3 +17,4 @@ egui_plot = "0.39"
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }

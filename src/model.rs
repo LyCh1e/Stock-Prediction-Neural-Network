@@ -182,6 +182,8 @@ pub enum Phase {
         packages: Vec<CheckItem>,
         files: Vec<CheckItem>,
         error: Option<String>,
+        /// Whether the Python part of the app is being unpacked.
+        unpacking: bool,
     },
     Running,
 }
@@ -192,6 +194,7 @@ impl Phase {
             packages: Vec::new(),
             files: Vec::new(),
             error: None,
+            unpacking: false,
         }
     }
 }
