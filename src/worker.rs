@@ -96,12 +96,14 @@ impl Worker {
     }
 }
 
-/// Launch the first interpreter that exists: explicit override, project venv, then PATH.
+/// Launch the first interpreter that exists: explicit override, project venv, bundled, then PATH.
 fn spawn_python(project_dir: &Path) -> Result<Child, String> {
     let candidates: Vec<OsString> = match env::var_os(PYTHON_ENV) {
         Some(python) => vec![python],
         None if cfg!(windows) => vec![
             project_dir.join(".venv/Scripts/python.exe").into(),
+            // Comes with the zip that `build.ps1` creates.
+            project_dir.join("python/python.exe").into(),
             "python".into(),
             "py".into(),
         ],
