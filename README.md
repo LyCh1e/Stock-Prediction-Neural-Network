@@ -41,6 +41,10 @@ powershell -ExecutionPolicy Bypass -File run.ps1
 
 The first start takes a few minutes: it puts the Python packages in `.venv` and compiles the app. Later starts only redo what has changed. `build.sh` and `build.ps1` do the same without starting the app.
 
+On Windows the scripts also create `StockPredictor.exe` in the project folder. Double-click it to start the app. It uses the Python files and data next to it, so leave it there and make a shortcut if you want it elsewhere.
+
+To pass the app on, use `StockPredictor.zip`, which `build.ps1` creates as well. It holds the program, its Python files and short instructions, but none of your data or trained models. The other computer needs Python 3.9 or newer, not Rust.
+
 To do it by hand, install the packages with `pip install -r requirements.txt` and start the app with `cargo run --release`.
 
 No API key setup required. Add a symbol and training begins immediately.
