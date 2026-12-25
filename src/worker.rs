@@ -12,6 +12,8 @@ use std::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::console;
+
 pub const SCRIPT: &str = "worker.py";
 /// Overrides which Python interpreter runs the worker.
 pub const PYTHON_ENV: &str = "STOCK_PREDICTOR_PYTHON";
@@ -78,9 +80,12 @@ impl Worker {
                     Err(err) => eprintln!("invalid worker message ({err}): {line}"),
                 }
             }
-            let status = child
+            let mut status = child
                 .wait()
                 .map_or_else(|e| e.to_string(), |s| s.to_string());
+            if console::HIDDEN {
+                status += &format!(", details in {}", console::LOG_FILE);
+            }
             on_message(WorkerMessage::Exited(status));
         });
         Ok(Self { stdin, next_id: 0 })
@@ -115,15 +120,16 @@ fn spawn_python(project_dir: &Path) -> Result<Child, String> {
     };
 
     for python in &candidates {
-        let result = Command::new(python)
+        let mut command = Command::new(python);
+        command
             .arg("-u")
             .arg(SCRIPT)
             .current_dir(project_dir)
             .env("PYTHONUTF8", "1")
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn();
-        match result {
+            .stdout(Stdio::piped());
+        console::hide(&mut command, project_dir);
+        match command.spawn() {
             Ok(child) => return Ok(child),
             Err(err) if err.kind() == io::ErrorKind::NotFound => {}
             Err(err) => return Err(format!("Could not start {}: {err}", python.display())),
