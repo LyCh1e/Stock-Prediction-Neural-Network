@@ -37,7 +37,7 @@ def default_mix() -> Dict:
 def describe() -> List[Dict]:
     return [
         {
-            **{key: getattr(s, key) for key in ("id", "name", "kind", "rule", "evidence", "source")},
+            **{key: getattr(s, key) for key in ("id", "name", "kind", "rule", "evidence")},
             "params": [vars(p) for p in s.params],
         }
         for s in STRATEGIES

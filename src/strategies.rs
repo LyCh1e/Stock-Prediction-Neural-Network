@@ -17,7 +17,6 @@ pub struct Definition {
     pub kind: String,
     pub rule: String,
     pub evidence: String,
-    pub source: String,
     pub params: Vec<Param>,
 }
 
