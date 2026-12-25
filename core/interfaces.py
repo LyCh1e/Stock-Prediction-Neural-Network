@@ -56,17 +56,3 @@ class IHistoryRepository(ABC):
     # Return the prediction history list for symbol (empty list if none).
     @abstractmethod
     def load(self, symbol: str) -> List[Dict]: ...
-
-
-# Interface for persisting the set of tracked symbols and their settings.
-class ISymbolRepository(ABC):
-
-    # Persist the symbols dict (symbol → {lookback, epochs}).
-    @abstractmethod
-    def save(self, symbols: Dict[str, Dict]) -> None: ...
-
-    # Return the persisted symbols dict (empty dict if none).
-    @abstractmethod
-    def load(self) -> Dict[str, Dict]: ...
-
-

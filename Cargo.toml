@@ -1,0 +1,19 @@
+[package]
+name = "stock-predictor"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.95"
+description = "Desktop UI and process orchestration for the stock prediction neural network"
+license-file = "LICENSE"
+
+[dependencies]
+chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "0.10"
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "wayland", "x11"] }
+# Symbol fonts (check marks, arrows) are not part of `default_fonts`.
+egui = { version = "0.38", default-features = false, features = ["monochrome_emoji_fonts"] }
+egui_extras = "0.38"
+egui_plot = "0.39"
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
