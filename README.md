@@ -43,7 +43,7 @@ The first start takes a few minutes: it puts the Python packages in `.venv` and 
 
 On Windows the scripts also create `StockPredictor.exe` in the project folder. Double-click it to start the app. It uses the Python files and data next to it, so leave it there and make a shortcut if you want it elsewhere.
 
-To pass the app on, use `StockPredictor.zip`, which `build.ps1` creates as well. It holds the program, its Python files and short instructions, but none of your data or trained models. The other computer needs Python 3.9 or newer, not Rust.
+To pass the app on, use `StockPredictor.zip`, which `build.ps1` creates as well. It holds the program with its own copy of Python and all packages, but none of your data or trained models. Nothing has to be installed on the other computer (64-bit Windows 10 or newer): unzip it and double-click `StockPredictor.exe`. Creating the zip for the first time downloads Python and takes a few minutes.
 
 To do it by hand, install the packages with `pip install -r requirements.txt` and start the app with `cargo run --release`.
 
