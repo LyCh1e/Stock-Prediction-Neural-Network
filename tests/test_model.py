@@ -14,6 +14,7 @@ import pandas as pd
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import worker
 from data.fetcher import YahooFinanceFetcher
 from data.indicators import TechnicalIndicators
 from ml.learner import Learner
@@ -136,6 +137,32 @@ class Range(unittest.TestCase):
             self.assertAlmostEqual(result["best_case"]["close"], best)
             self.assertAlmostEqual(result["worst_case"]["close"], worst)
         self.assertEqual(prediction["scenarios"]["best_case"]["close"], 100.0)
+
+
+class DataFiles(unittest.TestCase):
+
+    def test_workbooks_are_moved_into_their_folder_without_overwriting(self):
+        start = os.getcwd()
+        with tempfile.TemporaryDirectory() as folder:
+            os.chdir(folder)
+            try:
+                for name, text in (("stock_data.xlsx", "old"), ("prediction_score.xlsx", "old")):
+                    with open(name, "w") as fh:
+                        fh.write(text)
+                os.mkdir("spreadsheets")
+                with open("spreadsheets/prediction_score.xlsx", "w") as fh:
+                    fh.write("new")
+                states = {item["name"]: item["state"] for item in worker.ensure_files({})}
+                self.assertEqual(states["spreadsheets/stock_data.xlsx"], "ok")
+                self.assertEqual(states["spreadsheets/stock_predictions.xlsx"], "new")
+                self.assertFalse(os.path.exists("stock_data.xlsx"))
+                with open("spreadsheets/stock_data.xlsx") as fh:
+                    self.assertEqual(fh.read(), "old")
+                with open("spreadsheets/prediction_score.xlsx") as fh:
+                    self.assertEqual(fh.read(), "new")
+                self.assertTrue(os.path.exists("prediction_score.xlsx"))
+            finally:
+                os.chdir(start)
 
 
 class Indicators(unittest.TestCase):

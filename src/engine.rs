@@ -361,7 +361,10 @@ impl Engine {
             let message = match (&saved, &book) {
                 (Err(err), _) => format!("Could not read {}: {err}", symbols::FILE_NAME),
                 (_, Err(err)) => format!("Could not read {}: {err}", strategies::FILE_NAME),
-                _ => format!("Could not create {}", bad.name),
+                _ => format!(
+                    "Could not create {}. If it is open in another program, close it there first.",
+                    bad.name
+                ),
             };
             if let Phase::Startup { files, .. } = &mut self.state().phase {
                 *files = items;

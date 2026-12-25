@@ -240,10 +240,12 @@ fn explain(command: &Command) -> &'static str {
     match command {
         Command::PredictAll => "Fetch prices and forecast the next day for every stock",
         Command::UpdateAll => "Train every model on the latest days, then forecast",
-        Command::RefreshData => "Fetch prices and save them to stock_data.xlsx",
-        Command::ExportPredictions => "Append the current forecasts to stock_predictions.xlsx",
+        Command::RefreshData => "Fetch prices and save them to spreadsheets/stock_data.xlsx",
+        Command::ExportPredictions => {
+            "Append the current forecasts to spreadsheets/stock_predictions.xlsx"
+        }
         Command::ExportScores => {
-            "Write the accuracy of all past forecasts to prediction_score.xlsx"
+            "Write the accuracy of all past forecasts to spreadsheets/prediction_score.xlsx"
         }
         _ => "",
     }
