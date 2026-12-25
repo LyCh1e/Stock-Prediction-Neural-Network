@@ -4,7 +4,7 @@ use std::{fs, io, path::Path};
 
 use serde_json::{Map, Value};
 
-use crate::model::{Settings, Stock};
+use crate::model::{MAX_TARGET, Settings, Stock};
 
 pub const FILE_NAME: &str = "tracked_symbols.json";
 
@@ -13,7 +13,12 @@ pub fn load(path: &Path) -> io::Result<Vec<(String, Settings)>> {
     let entries: Map<String, Value> = serde_json::from_str(&fs::read_to_string(path)?)?;
     entries
         .into_iter()
-        .map(|(symbol, settings)| Ok((symbol.to_uppercase(), serde_json::from_value(settings)?)))
+        .map(|(symbol, settings)| {
+            let mut settings: Settings = serde_json::from_value(settings)?;
+            // Earlier versions allowed up to 100%.
+            settings.target = settings.target.clamp(0.0, MAX_TARGET);
+            Ok((symbol.to_uppercase(), settings))
+        })
         .collect()
 }
 
@@ -37,7 +42,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("symbols-{}.json", std::process::id()));
         fs::write(
             &path,
-            r#"{"spy": {"lookback": 20, "epochs": 300}, "AAPL": {}}"#,
+            r#"{"spy": {"lookback": 20, "epochs": 300, "target": 20.0}, "AAPL": {}}"#,
         )
         .unwrap();
         let loaded = load(&path).unwrap();
@@ -49,6 +54,7 @@ mod tests {
                     Settings {
                         lookback: 20,
                         epochs: 300,
+                        target: MAX_TARGET,
                         ..Settings::default()
                     }
                 ),

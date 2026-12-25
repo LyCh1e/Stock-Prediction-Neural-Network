@@ -276,7 +276,7 @@ The average case is the forecast. The best and worst case lie the target percent
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `target` | 0.5 | Error to train towards and half the width of the range, in percent (0 to 100) |
+| `target` | 0.5 | Error to train towards and half the width of the range, in percent (0 to 5) |
 | `lookback` | 10 | Historical days used as input to the network |
 | `layers` | 1 | Hidden layers |
 | `nodes` | 30 | Nodes in each hidden layer |

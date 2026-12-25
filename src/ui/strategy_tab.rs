@@ -226,9 +226,10 @@ impl StrategyTab {
                 let weight = DragValue::new(&mut choice.weight)
                     .range(0.5..=5.0)
                     .speed(0.02)
-                    .fixed_decimals(1)
-                    .suffix("×");
+                    .fixed_decimals(1);
                 ui.add_enabled(editable && choice.enabled, weight);
+                ui.add_space(4.0);
+                ui.label("×");
             });
             let reading = evaluation.and_then(|e| e.readings.get(&definition.id));
             row.cell(match reading {

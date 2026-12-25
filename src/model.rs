@@ -55,6 +55,9 @@ pub struct HistoryEntry {
     pub worst: f64,
 }
 
+/// The largest target accuracy that can be chosen, in percent.
+pub const MAX_TARGET: f64 = 5.0;
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default = "default_lookback")]
@@ -138,7 +141,6 @@ impl Stock {
         let Some(p) = &self.prediction else {
             return false;
         };
-        // The worst case is zero with a target of 100%.
         let valid = |v: f64| v.is_finite() && v >= 0.0;
         if p.avg <= 0.0 || ![p.avg, p.best, p.worst].into_iter().all(valid) {
             return false;
@@ -321,7 +323,6 @@ mod tests {
         assert!(!Stock::new("SPY".into(), Settings::default()).archive_prediction(at(4, 9)));
         assert!(!stock_with_prediction(f64::NAN).archive_prediction(at(4, 9)));
         assert!(!stock_with_prediction(0.5).archive_prediction(at(4, 9))); // worst < 0
-        // A target of 100% puts the worst case at zero.
         assert!(stock_with_prediction(1.0).archive_prediction(at(4, 9)));
     }
 }

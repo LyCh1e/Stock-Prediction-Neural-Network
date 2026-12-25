@@ -3,13 +3,13 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Align, Button, Color32, Context, CornerRadius, DragValue, FontData, FontDefinitions,
-    FontFamily, FontId, Layout, Margin, Rect, Response, RichText, Sense, Stroke, Style, TextStyle,
-    Ui, Vec2, WidgetText, pos2, vec2,
+    self, Align, Button, Color32, Context, CornerRadius, CursorIcon, DragValue, FontData,
+    FontDefinitions, FontFamily, FontId, Layout, Margin, Rect, Response, RichText, Sense, Stroke,
+    Style, TextStyle, Ui, Vec2, WidgetText, pos2, vec2,
 };
 use egui_extras::{Column, TableBuilder, TableRow};
 
-use crate::model::{Learning, Prediction};
+use crate::model::{Learning, MAX_TARGET, Prediction};
 
 pub const PETROL: Color32 = Color32::from_rgb(0x0b, 0x4f, 0x5c);
 pub const INK: Color32 = Color32::from_rgb(0x16, 0x23, 0x2b);
@@ -322,14 +322,17 @@ pub const TARGET_MEANING: &str = "How close to the real price the forecast shoul
      The model trains until its error is this small or stops shrinking, \
      and the range reaches this far above and below the forecast.";
 
-/// Text field for a target error in percent.
+/// Show a number field that is changed by typing only, not by dragging.
+pub fn typed(ui: &mut Ui, value: DragValue) -> Response {
+    ui.add(value.speed(0.0)).on_hover_cursor(CursorIcon::Text)
+}
+
+/// Number field for a target error in percent. The unit belongs next to it.
 pub fn target_field(target: &mut f64) -> DragValue<'_> {
     DragValue::new(target)
-        .range(0.0..=100.0)
+        .range(0.0..=MAX_TARGET)
         .speed(0.01)
         .fixed_decimals(2)
-        .prefix("±")
-        .suffix("%")
 }
 
 /// How the error of a model compares with its target, in words.
