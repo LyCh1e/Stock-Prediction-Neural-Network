@@ -280,9 +280,19 @@ impl Engine {
         }
 
         let (run, inputs) = (self.run, self.inputs.clone());
-        let spawned = Worker::spawn(&self.project_dir, move |message| {
-            let _ = inputs.send(Input::Worker { run, message });
-        });
+        let set_unpacking = |value| {
+            if let Phase::Startup { unpacking, .. } = &mut self.state().phase {
+                *unpacking = value;
+            }
+        };
+        let spawned = Worker::spawn(
+            &self.project_dir,
+            || set_unpacking(true),
+            move |message| {
+                let _ = inputs.send(Input::Worker { run, message });
+            },
+        );
+        set_unpacking(false);
         match spawned {
             Ok(worker) => {
                 self.worker = Some(worker);

@@ -41,15 +41,17 @@ powershell -ExecutionPolicy Bypass -File run.ps1
 
 The first start takes a few minutes: it puts the Python packages in `.venv` and compiles the app. Later starts only redo what has changed. `build.sh` and `build.ps1` do the same without starting the app.
 
-On Windows the scripts also create `StockPredictor.exe` in the project folder. Double-click it to start the app. It uses the Python files and data next to it, so leave it there and make a shortcut if you want it elsewhere. If something goes wrong, details are in `app.log` in the same folder.
+On Windows (64-bit, 10 or newer) `build.ps1` also creates `StockPredictor.exe`, a single file with Python and all packages inside. It can be copied to other computers, where nothing has to be installed. The first build downloads that Python.
 
-To pass the app on, use `StockPredictor.zip`, which `build.ps1` creates as well. It holds the program with its own copy of Python and all packages, but none of your data or trained models. Nothing has to be installed on the other computer (64-bit Windows 10 or newer): unzip it and double-click `StockPredictor.exe`. Creating the zip for the first time downloads Python and takes a few minutes.
+- In the project folder, the `.exe` uses the stocks and trained models there. Anywhere else, it keeps its data in `Stock Price Predictor` in your user folder.
+- Its first start takes a little longer, because it unpacks Python to `%LOCALAPPDATA%\StockPredictor`.
+- If something goes wrong, details are in `app.log` in the data folder.
 
 To do it by hand, install the packages with `pip install -r requirements.txt` and start the app with `cargo run --release`.
 
 No API key setup required. Add a symbol and training begins immediately.
 
-The app starts Python itself: a `.venv` in the project directory if there is one, otherwise the `python` on your `PATH`. Set `STOCK_PREDICTOR_PYTHON` to use a specific interpreter. On Linux the window system libraries (including `libxkbcommon-x11`) must be installed.
+The app starts Python itself: a `.venv` in the project directory if there is one, then the one inside `StockPredictor.exe`, otherwise the `python` on your `PATH`. Set `STOCK_PREDICTOR_PYTHON` to use a specific interpreter. On Linux the window system libraries (including `libxkbcommon-x11`) must be installed.
 
 ## System Architecture
 

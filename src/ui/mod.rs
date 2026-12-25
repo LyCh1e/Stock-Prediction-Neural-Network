@@ -218,9 +218,11 @@ impl eframe::App for App {
                 packages,
                 files,
                 error,
+                unpacking,
             } = &state.phase
             {
-                startup::show(ui, packages, files, error.as_deref(), &mut actions);
+                let error = error.as_deref();
+                startup::show(ui, packages, files, error, *unpacking, &mut actions);
             } else {
                 self.main_view(ui, &mut state, &mut actions);
             }

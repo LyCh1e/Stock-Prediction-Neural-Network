@@ -13,6 +13,7 @@ pub fn show(
     packages: &[CheckItem],
     files: &[CheckItem],
     error: Option<&str>,
+    unpacking: bool,
     actions: &mut Vec<Action>,
 ) {
     CentralPanel::default()
@@ -36,12 +37,13 @@ pub fn show(
                     } else {
                         ui.horizontal(|ui| {
                             ui.add(Spinner::new().size(16.0).color(theme::PETROL));
-                            let what = if packages.is_empty() {
-                                "Python packages"
+                            ui.label(theme::muted(if unpacking {
+                                "Setting up for the first start. This can take a minute."
+                            } else if packages.is_empty() {
+                                "Checking Python packages"
                             } else {
-                                "data files"
-                            };
-                            ui.label(theme::muted(format!("Checking {what}")));
+                                "Checking data files"
+                            }));
                         });
                     }
                     ui.add_space(20.0);

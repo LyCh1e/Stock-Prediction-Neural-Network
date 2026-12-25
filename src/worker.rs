@@ -4,6 +4,7 @@ use std::{
     env,
     ffi::OsString,
     io::{self, BufRead, BufReader, Write},
+    iter,
     path::Path,
     process::{Child, ChildStdin, Command, Stdio},
     thread,
@@ -12,7 +13,7 @@ use std::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::console;
+use crate::{bundle, console};
 
 pub const SCRIPT: &str = "worker.py";
 /// Overrides which Python interpreter runs the worker.
@@ -64,11 +65,13 @@ pub struct Worker {
 
 impl Worker {
     /// Start the worker in `project_dir`; `on_message` is called from a reader thread.
+    /// `on_unpack` is called if the Python part of the app has to be unpacked first.
     pub fn spawn(
         project_dir: &Path,
+        on_unpack: impl FnOnce(),
         on_message: impl Fn(WorkerMessage) + Send + 'static,
     ) -> Result<Self, String> {
-        let mut child = spawn_python(project_dir)?;
+        let mut child = spawn_python(project_dir, on_unpack)?;
         let stdin = child.stdin.take().expect("stdin is piped");
         let stdout = child.stdout.take().expect("stdout is piped");
 
@@ -101,29 +104,47 @@ impl Worker {
     }
 }
 
-/// Launch the first interpreter that exists: explicit override, project venv, bundled, then PATH.
-fn spawn_python(project_dir: &Path) -> Result<Child, String> {
-    let candidates: Vec<OsString> = match env::var_os(PYTHON_ENV) {
+/// Launch the first interpreter that exists: explicit override, project venv, the one inside the
+/// app, then PATH. The script inside the app is used if there is none in the project directory.
+fn spawn_python(project_dir: &Path, on_unpack: impl FnOnce()) -> Result<Child, String> {
+    let chosen = env::var_os(PYTHON_ENV);
+    let venv = project_dir.join(if cfg!(windows) {
+        ".venv/Scripts/python.exe"
+    } else {
+        ".venv/bin/python"
+    });
+    let mut script = project_dir.join(SCRIPT);
+    let mut bundled = None;
+    if !script.is_file() || (chosen.is_none() && !venv.is_file()) {
+        let runtime = bundle::runtime(on_unpack)
+            .map_err(|err| format!("Could not unpack the Python part of the app: {err}"))?;
+        if let Some(runtime) = runtime {
+            if !script.is_file() {
+                script = runtime.script;
+            }
+            bundled = Some(runtime.python);
+        }
+    }
+
+    let on_path: &[&str] = if cfg!(windows) {
+        &["python", "py"]
+    } else {
+        &["python3", "python"]
+    };
+    let candidates: Vec<OsString> = match chosen {
         Some(python) => vec![python],
-        None if cfg!(windows) => vec![
-            project_dir.join(".venv/Scripts/python.exe").into(),
-            // Comes with the zip that `build.ps1` creates.
-            project_dir.join("python/python.exe").into(),
-            "python".into(),
-            "py".into(),
-        ],
-        None => vec![
-            project_dir.join(".venv/bin/python").into(),
-            "python3".into(),
-            "python".into(),
-        ],
+        None => iter::once(venv)
+            .chain(bundled)
+            .map(OsString::from)
+            .chain(on_path.iter().map(OsString::from))
+            .collect(),
     };
 
     for python in &candidates {
         let mut command = Command::new(python);
         command
             .arg("-u")
-            .arg(SCRIPT)
+            .arg(&script)
             .current_dir(project_dir)
             .env("PYTHONUTF8", "1")
             .stdin(Stdio::piped())

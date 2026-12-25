@@ -1,8 +1,8 @@
 # Prepare everything the app needs: Python packages in .venv, then the release build.
 # Safe to run again at any time; finished steps are skipped.
-# On Windows it also creates StockPredictor.exe, and StockPredictor.zip to pass on.
+# On Windows it also creates StockPredictor.exe, with Python inside. -SkipExe leaves that out.
 # Kept to plain ASCII and Windows PowerShell 5.1 features.
-param([switch]$SkipZip)
+param([switch]$SkipExe)
 $ErrorActionPreference = 'Stop'
 
 function Fail($message) {
@@ -19,7 +19,7 @@ function Test-Run($command, $arguments) {
     return $LASTEXITCODE -eq 0
 }
 
-# A complete Python with the packages the app needs, so that others do not have to install any.
+# A complete Python with the packages the app needs, to put inside the .exe.
 # Kept in target and only made again when the version or the requirements change.
 function Get-PortablePython {
     $version = '3.13.17'
@@ -29,7 +29,7 @@ function Get-PortablePython {
     $wanted = Get-Content requirements.txt -Raw
     if ((Test-Path $marker) -and (Get-Content $marker -Raw) -eq $wanted) { return $folder }
 
-    Write-Host "Downloading Python $version for the zip"
+    Write-Host "Downloading Python $version to put inside the app"
     if (Test-Path $folder) { Remove-Item $folder -Recurse -Force }
     $download = Join-Path $PSScriptRoot "target/python-$version.zip"
     $ProgressPreference = 'SilentlyContinue'   # the progress bar slows downloads down a lot
@@ -46,43 +46,48 @@ function Get-PortablePython {
 
     Write-Host 'Installing its packages'
     & "$folder/python.exe" -I -m pip install --disable-pip-version-check --no-warn-script-location --no-compile --quiet -r requirements.txt | Out-Host
-    if ($LASTEXITCODE -ne 0) { Fail 'Could not install the packages for the zip.' }
-    # Only needed to develop with Python or pandas.
-    foreach ($unused in 'include', 'libs', 'Lib/site-packages/pandas/tests') {
+    if ($LASTEXITCODE -ne 0) { Fail 'Could not install the packages to put inside the app.' }
+    # Only needed to develop with Python or pandas, or to install more packages.
+    foreach ($unused in 'include', 'libs', 'Lib/ensurepip', 'Lib/site-packages/pip', 'Lib/site-packages/pandas/tests') {
         if (Test-Path "$folder/$unused") { Remove-Item "$folder/$unused" -Recurse -Force }
     }
     Copy-Item requirements.txt $marker
     return $folder
 }
 
-# Zip the program with Python and everything else it needs, but without any data or trained models.
-function New-Package($app) {
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
+# Copy the program and append an archive with Python and the worker, which it unpacks when needed.
+function New-App($built, $app) {
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
     $python = Get-PortablePython
-    Write-Host 'Creating StockPredictor.zip'
-    $folder = Join-Path $PSScriptRoot 'target/package/StockPredictor'
-    if (Test-Path $folder) { Remove-Item $folder -Recurse -Force }
-    New-Item $folder -ItemType Directory -Force | Out-Null
-    Copy-Item $app, 'worker.py', 'requirements.txt', 'LICENSE' $folder
-    Copy-Item 'assets/fonts/LICENSE.txt' "$folder/FONT LICENSE.txt"
-    Copy-Item $python "$folder/python" -Recurse
+    Write-Host "Creating $app"
+    $files = @(Get-ChildItem $python -Recurse -File | Where-Object { $_.FullName -notmatch '__pycache__' } | ForEach-Object {
+        @{ Path = $_.FullName; Name = 'python' + $_.FullName.Substring($python.Length) }
+    })
+    $files += @{ Path = Join-Path $PSScriptRoot 'worker.py'; Name = 'app/worker.py' }
     foreach ($package in 'core', 'data', 'ml', 'services', 'storage', 'strategies') {
-        New-Item "$folder/$package" -ItemType Directory | Out-Null
-        Copy-Item "$package/*.py" "$folder/$package"
+        $files += @(Get-ChildItem "$package/*.py" | ForEach-Object { @{ Path = $_.FullName; Name = "app/$package/$($_.Name)" } })
     }
-    @(
-        'Stock Price Predictor'
-        ''
-        '1. Unzip this folder. The app does not work from inside the zip.'
-        '2. Double-click StockPredictor.exe.'
-        '3. Add a stock, for example AAPL.'
-        ''
-        'Nothing has to be installed. An internet connection is needed for prices.'
-        'Keep the files together. The app saves its data in this folder.'
-    ) | Set-Content "$folder/READ ME FIRST.txt"
-    $zip = Join-Path $PSScriptRoot 'StockPredictor.zip'
-    if (Test-Path $zip) { Remove-Item $zip }
-    [IO.Compression.ZipFile]::CreateFromDirectory($folder, $zip, 'Optimal', $true)
+
+    $archive = Join-Path $PSScriptRoot 'target/python-part.zip'
+    if (Test-Path $archive) { Remove-Item $archive }
+    $zip = [IO.Compression.ZipFile]::Open($archive, 'Create')
+    try {
+        foreach ($file in $files) {
+            # Windows PowerShell would write backslashes, which the zip format does not allow.
+            $name = $file.Name.Replace('\', '/')
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $file.Path, $name, 'Optimal')
+        }
+    } finally { $zip.Dispose() }
+
+    try { $output = [IO.File]::Create((Join-Path $PSScriptRoot $app)) }
+    catch { Fail "Could not replace $app. Close the app and try again." }
+    try {
+        foreach ($part in (Join-Path $PSScriptRoot $built), $archive) {
+            $source = [IO.File]::OpenRead($part)
+            try { $source.CopyTo($output) } finally { $source.Dispose() }
+        }
+    } finally { $output.Dispose() }
+    Remove-Item $archive
 }
 
 Push-Location $PSScriptRoot
@@ -123,17 +128,11 @@ try {
     cargo build --release --locked
     if ($LASTEXITCODE -ne 0) { Fail 'The build failed.' }
 
-    # Put the program where it is easy to find. It needs the files in this folder to work.
+    # The .exe has everything inside and can be copied to other computers.
     $built = 'target/release/stock-predictor.exe'
-    $app = 'StockPredictor.exe'
-    if (Test-Path $built) {
-        if (-not (Test-Path $app) -or (Get-FileHash $app).Hash -ne (Get-FileHash $built).Hash) {
-            try { Copy-Item $built $app } catch { Fail "Could not replace $app. Close the app and try again." }
-        }
-        if (-not $SkipZip) {
-            New-Package $app
-        }
-        Write-Host "Ready. Double-click $app or run .\run.ps1"
+    if ((Test-Path $built) -and -not $SkipExe) {
+        New-App $built 'StockPredictor.exe'
+        Write-Host 'Ready. Double-click StockPredictor.exe'
     } else {
         Write-Host 'Ready. Start the app with .\run.ps1'
     }
