@@ -1,8 +1,8 @@
 # Prepare everything the app needs: Python packages in .venv, then the release build.
 # Safe to run again at any time; finished steps are skipped.
-# On Windows it also creates StockPredictor.exe, and StockPredictor.zip to pass on.
+# On Windows it also creates StockPredictor.exe. Add -Zip for a StockPredictor.zip to pass on.
 # Kept to plain ASCII and Windows PowerShell 5.1 features.
-param([switch]$SkipZip)
+param([switch]$Zip)
 $ErrorActionPreference = 'Stop'
 
 function Fail($message) {
@@ -80,9 +80,9 @@ function New-Package($app) {
         'Nothing has to be installed. An internet connection is needed for prices.'
         'Keep the files together. The app saves its data in this folder.'
     ) | Set-Content "$folder/READ ME FIRST.txt"
-    $zip = Join-Path $PSScriptRoot 'StockPredictor.zip'
-    if (Test-Path $zip) { Remove-Item $zip }
-    [IO.Compression.ZipFile]::CreateFromDirectory($folder, $zip, 'Optimal', $true)
+    $archive = Join-Path $PSScriptRoot 'StockPredictor.zip'
+    if (Test-Path $archive) { Remove-Item $archive }
+    [IO.Compression.ZipFile]::CreateFromDirectory($folder, $archive, 'Optimal', $true)
 }
 
 Push-Location $PSScriptRoot
@@ -130,7 +130,7 @@ try {
         if (-not (Test-Path $app) -or (Get-FileHash $app).Hash -ne (Get-FileHash $built).Hash) {
             try { Copy-Item $built $app } catch { Fail "Could not replace $app. Close the app and try again." }
         }
-        if (-not $SkipZip) {
+        if ($Zip) {
             New-Package $app
         }
         Write-Host "Ready. Double-click $app or run .\run.ps1"

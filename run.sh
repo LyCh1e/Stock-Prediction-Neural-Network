@@ -3,5 +3,5 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
-bash build.sh -SkipZip   # only matters on Windows
+bash build.sh
 exec cargo run --release --locked --quiet
