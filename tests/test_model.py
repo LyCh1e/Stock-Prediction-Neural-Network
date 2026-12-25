@@ -7,6 +7,7 @@ import sys
 import tempfile
 import types
 import unittest
+from datetime import datetime
 from unittest import mock
 
 import numpy as np
@@ -22,6 +23,7 @@ from ml.network import NeuralNetwork
 from ml.predictor import StockPredictor
 from ml.scenario_range import apply_range
 from ml.trainer import _FEATURE_COLS, ModelTrainer
+from storage.history_repository import CsvHistoryRepository
 from storage.model_repository import JsonModelRepository
 
 LOOKBACK = 10
@@ -84,6 +86,25 @@ class Network(unittest.TestCase):
             with open(path, "w") as fh:
                 json.dump({"TEST": {"input_size": 4, "hidden_size": 6, "W1": [], "scaler_params": {}}}, fh)
             self.assertIsNone(models.restore_weights("TEST", other))
+
+
+    def test_the_five_most_recent_versions_are_kept(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "models.json")
+            with open(path, "w") as fh:
+                json.dump({"TEST": {"W1": []}, "OTHER": {"W1": []}}, fh)   # an older file
+            models, network = JsonModelRepository(path), NeuralNetwork(4, (6,))
+            for version in range(7):
+                network.biases[-1][:] = version
+                models.save("TEST", network, {"scaler": 1})
+                models.save("TEST", network, {"scaler": 1})   # unchanged, so not another version
+            with open(path) as fh:
+                saved = json.load(fh)
+            self.assertEqual([v["biases"][-1][0][0] for v in saved["TEST"]], [2, 3, 4, 5, 6])
+            self.assertEqual(saved["OTHER"], {"W1": []})
+            restored = NeuralNetwork(4, (6,))
+            models.restore_weights("TEST", restored)
+            self.assertEqual(restored.biases[-1][0, 0], 6)
 
 
 class Learning(unittest.TestCase):
@@ -163,6 +184,22 @@ class DataFiles(unittest.TestCase):
                 self.assertTrue(os.path.exists("prediction_score.xlsx"))
             finally:
                 os.chdir(start)
+
+
+class History(unittest.TestCase):
+
+    def test_only_the_five_most_recent_days_are_kept(self):
+        def entry(day, hour=9):
+            price = day + hour / 100
+            return {"date": datetime(2026, 5, day, hour), "avg": price, "best": price, "worst": price}
+        with tempfile.TemporaryDirectory() as folder:
+            history = CsvHistoryRepository(os.path.join(folder, "history.csv"))
+            history.save("OTHER", [entry(1)])
+            history.save("TEST", [entry(8, 15), entry(8, 9)] + [entry(day) for day in range(1, 8)])
+            kept = history.load("TEST")
+            self.assertEqual([e["date"].day for e in kept], [4, 5, 6, 7, 8])
+            self.assertEqual(kept[-1]["avg"], 8.15)
+            self.assertEqual(len(pd.read_csv(history._filepath)), 6)   # the other symbol is untouched
 
 
 class Indicators(unittest.TestCase):
