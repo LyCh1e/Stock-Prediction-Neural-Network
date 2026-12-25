@@ -1,6 +1,8 @@
 # Prepare everything the app needs: Python packages in .venv, then the release build.
 # Safe to run again at any time; finished steps are skipped.
+# On Windows it also creates StockPredictor.exe, and StockPredictor.zip to pass on.
 # Kept to plain ASCII and Windows PowerShell 5.1 features.
+param([switch]$SkipZip)
 $ErrorActionPreference = 'Stop'
 
 function Fail($message) {
@@ -15,6 +17,34 @@ function Test-Run($command, $arguments) {
     $ErrorActionPreference = 'Continue'
     & $command @arguments *> $null
     return $LASTEXITCODE -eq 0
+}
+
+# Zip the program with the Python files it needs, but without any data or trained models.
+function New-Package($app) {
+    $folder = 'target/package/StockPredictor'
+    if (Test-Path $folder) { Remove-Item $folder -Recurse -Force }
+    New-Item $folder -ItemType Directory -Force | Out-Null
+    Copy-Item $app, 'worker.py', 'requirements.txt', 'LICENSE' $folder
+    Copy-Item 'assets/fonts/LICENSE.txt' "$folder/FONT LICENSE.txt"
+    foreach ($package in 'core', 'data', 'ml', 'services', 'storage', 'strategies') {
+        New-Item "$folder/$package" -ItemType Directory | Out-Null
+        Copy-Item "$package/*.py" "$folder/$package"
+    }
+    @(
+        'Stock Price Predictor'
+        ''
+        '1. Unzip this folder. The app does not work from inside the zip.'
+        '2. Install Python 3.9 or newer from https://www.python.org'
+        '3. Open PowerShell in this folder and run these two commands once:'
+        ''
+        '   py -m venv .venv'
+        '   .venv\Scripts\python -m pip install -r requirements.txt'
+        ''
+        '4. Double-click StockPredictor.exe and add a stock, for example AAPL.'
+        ''
+        'Keep the files together. The app saves its data in this folder.'
+    ) | Set-Content "$folder/READ ME FIRST.txt"
+    Compress-Archive $folder 'StockPredictor.zip' -Force
 }
 
 Push-Location $PSScriptRoot
@@ -54,7 +84,22 @@ try {
     Write-Host 'Building the app'
     cargo build --release --locked
     if ($LASTEXITCODE -ne 0) { Fail 'The build failed.' }
-    Write-Host 'Ready. Start the app with .\run.ps1'
+
+    # Put the program where it is easy to find. It needs the files in this folder to work.
+    $built = 'target/release/stock-predictor.exe'
+    $app = 'StockPredictor.exe'
+    if (Test-Path $built) {
+        if (-not (Test-Path $app) -or (Get-FileHash $app).Hash -ne (Get-FileHash $built).Hash) {
+            try { Copy-Item $built $app } catch { Fail "Could not replace $app. Close the app and try again." }
+        }
+        if (-not $SkipZip) {
+            Write-Host 'Creating StockPredictor.zip'
+            New-Package $app
+        }
+        Write-Host "Ready. Double-click $app or run .\run.ps1"
+    } else {
+        Write-Host 'Ready. Start the app with .\run.ps1'
+    }
 } finally {
     Pop-Location
 }

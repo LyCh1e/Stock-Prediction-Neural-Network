@@ -1,4 +1,6 @@
 /target
+/StockPredictor.exe
+/StockPredictor.zip
 /charts
 __pycache__/
 .venv/

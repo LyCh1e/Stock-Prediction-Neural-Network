@@ -4,6 +4,11 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
+# On Windows (Git Bash), the PowerShell script does the same and creates the .exe and .zip.
+if [[ "${OS:-}" == Windows_NT ]]; then
+    exec powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 "$@"
+fi
+
 fail() { echo "Error: $*" >&2; exit 1; }
 
 command -v cargo >/dev/null || fail "Rust was not found. Install it from https://rustup.rs and open a new terminal."
@@ -11,10 +16,7 @@ command -v cargo >/dev/null || fail "Rust was not found. Install it from https:/
 if [[ -n "${STOCK_PREDICTOR_PYTHON:-}" ]]; then
     echo "Using $STOCK_PREDICTOR_PYTHON. Its packages are left to you (see requirements.txt)."
 else
-    # Windows has a different layout, for Git Bash users.
     python=.venv/bin/python
-    [[ -f .venv/Scripts/python.exe ]] && python=.venv/Scripts/python.exe
-
     if ! "$python" -m pip --version >/dev/null 2>&1; then
         base=
         for candidate in python3 python; do
@@ -26,7 +28,6 @@ else
         [[ -n "$base" ]] || fail "Python 3.9 or newer was not found."
         echo "Creating the Python environment in .venv"
         "$base" -m venv .venv || fail "Could not create .venv. On Debian and Ubuntu, install python3-venv."
-        [[ -f .venv/Scripts/python.exe ]] && python=.venv/Scripts/python.exe
     fi
 
     # A copy of the requirements marks what has been installed.
