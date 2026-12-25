@@ -28,13 +28,21 @@ A modular neural network system that fetches stock data from **Yahoo Finance** (
 
 You need [Rust](https://rustup.rs) 1.95+ and Python 3.9+.
 
-```bash
-pip install -r requirements.txt
-```
+Linux and macOS:
 
 ```bash
-cargo run --release
+./run.sh
 ```
+
+Windows (PowerShell):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File run.ps1
+```
+
+The first start takes a few minutes: it puts the Python packages in `.venv` and compiles the app. Later starts only redo what has changed. `build.sh` and `build.ps1` do the same without starting the app.
+
+To do it by hand, install the packages with `pip install -r requirements.txt` and start the app with `cargo run --release`.
 
 No API key setup required. Add a symbol and training begins immediately.
 
@@ -171,7 +179,7 @@ The header shows the current US market session based on Eastern time:
 ![Stock Tracker](figures/stock_tracker.png)
 *Stocks tab with prices, next-day ranges and signals*
 
-1. `cargo run --release`
+1. Start the app with `./run.sh` or `run.ps1`
 2. Enter a stock symbol (e.g. AAPL) and click "Add and train"
 3. Watch training progress under Activity
 4. Select a stock for its chart and score; hold Ctrl or Shift to select several
@@ -273,10 +281,7 @@ cargo test
 
 ## Troubleshooting
 
-**Missing packages:**
-```bash
-pip install -r requirements.txt
-```
+**Missing packages:** run `./build.sh` or `build.ps1`. If that does not help, delete the `.venv` directory and run it again.
 
 **"Could not fetch … from Yahoo Finance":**
 - Verify the ticker is valid on Yahoo Finance (e.g. `AAPL`, `MSFT`, `SPY`)
@@ -284,7 +289,7 @@ pip install -r requirements.txt
 - `yfinance` may be temporarily rate-limited; stocks marked "Failed" are retried every 5 minutes
 - Prices are never made up: when a fetch fails, nothing is saved for that stock
 
-**App not starting:** run it from a terminal with `cargo run --release`; the worker's Python errors are printed there.
+**App not starting:** run it from a terminal with `./run.sh` or `run.ps1`; the worker's Python errors are printed there.
 
 **Weights not loading on startup:**
 - `stock_models.json` is created after the first successful training run
