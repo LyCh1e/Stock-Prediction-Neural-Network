@@ -1,0 +1,27 @@
+flowchart LR
+    subgraph input["Input layer: lookback × 12 nodes"]
+        direction TB
+        D1["Oldest day<br/>12 features"]
+        D2["…"]
+        D3["Latest day<br/>12 features"]
+    end
+    subgraph hidden["Hidden layers: 1 to 4, default 1"]
+        direction TB
+        H1["ReLU node 1"]
+        H2["…"]
+        H3["ReLU node 30"]
+    end
+    subgraph output["Output layer: 5 linear nodes"]
+        direction TB
+        O1["Change of open"]
+        O2["Change of high"]
+        O3["Change of low"]
+        O4["Change of close"]
+        O5["Change of volume"]
+    end
+    D1 --> H1 & H2 & H3
+    D2 --> H1 & H2 & H3
+    D3 --> H1 & H2 & H3
+    H1 --> O1 & O2 & O3 & O4 & O5
+    H2 --> O1 & O2 & O3 & O4 & O5
+    H3 --> O1 & O2 & O3 & O4 & O5

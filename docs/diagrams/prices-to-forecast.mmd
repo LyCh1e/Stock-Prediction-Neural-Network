@@ -1,0 +1,15 @@
+flowchart TD
+    Y(["Yahoo Finance"]) --> P["Daily prices"]
+    P --> I["Technical indicators"]
+    I --> N["Neural network"]
+    P --> S["Trading strategies<br/>combined into one signal"]
+    N -- "network price" --> B["Blend<br/>50% each by default"]
+    S -- "strategy price" --> B
+    B --> A["Forecast<br/>average case"]
+    T["Target, e.g. ±0.50%"] --> R["Best and worst case"]
+    A --> R
+    T --> L["Training"]
+    I --> L
+    L -- "weights" --> N
+    A --> W["Stocks tab, chart, history"]
+    R --> W

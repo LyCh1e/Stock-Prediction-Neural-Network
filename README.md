@@ -49,7 +49,7 @@ The app starts Python itself: a `.venv` in the project directory if there is one
 
 ## System Architecture
 
-More detail, with diagrams: [architecture](docs/architecture.md), [neural network](docs/neural-network.md) and [possible improvements](docs/improvements.md).
+More detail, with diagrams: [architecture](docs/architecture.md), [neural network](docs/neural-network.md) and [possible improvements](docs/improvements.md). The diagrams are also in `docs/diagrams`, as PNG and SVG images with their Mermaid source (`.mmd`).
 
 Two processes. The Rust app starts the Python worker and talks to it over stdin/stdout, one JSON object per line (the protocol is described at the top of `worker.py`).
 

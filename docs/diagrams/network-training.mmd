@@ -1,0 +1,16 @@
+flowchart TD
+    A["Latest 750 trading days"] --> B["Training days<br/>all but the last 40"]
+    A --> C["Selection days<br/>20 days"]
+    A --> D["Measuring days<br/>latest 20 days"]
+    B --> E["Train 20 epochs<br/>Adam, mean squared error"]
+    E --> F{"Error on the selection<br/>days lower than before?"}
+    C --> F
+    F -- Yes --> G["Keep these weights"]
+    G --> M["Measure the error<br/>shown in the app"]
+    D --> M
+    M --> H{"Within the target on<br/>both groups of days?"}
+    H -- Yes --> R["Target reached"]
+    H -- No --> E
+    F -- No --> I{"Epochs setting used up<br/>without a better result?"}
+    I -- No --> E
+    I -- Yes --> L["Levelled off: wait for<br/>the next trading day"]
