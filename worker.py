@@ -125,6 +125,7 @@ class Backend:
         self._exporter = ExcelExporter()
 
         self._sessions: Dict[str, Session] = {}
+        self._histories: Dict[str, tuple] = {}   # symbol -> (day fetched, full price history)
         self._symbol_locks: Dict[str, threading.Lock] = defaultdict(threading.Lock)
         # Workbooks are updated read-modify-write, so every access is serialised here.
         self.excel_lock = threading.Lock()
@@ -149,7 +150,9 @@ class Backend:
                     symbol, network, epochs=epochs, lookback_window=lookback
                 )
 
-            result = self._predict_and_save(symbol, Session(network, scaler_params, lookback, raw_df, {}))
+            result = self._predict_and_save(
+                symbol, Session(network, scaler_params, lookback, raw_df, {}), params.get("strategies")
+            )
             self._save_stock_data(symbol, raw_df)
             result["history"] = _history_to_json(self._history.load(symbol))
             return result
@@ -161,7 +164,8 @@ class Backend:
             session = self._session(symbol)
             raw_df  = self._service.fetch_data(symbol)
             return self._predict_and_save(
-                symbol, Session(session.network, session.scaler_params, session.lookback, raw_df, {})
+                symbol, Session(session.network, session.scaler_params, session.lookback, raw_df, {}),
+                params.get("strategies"),
             )
 
     # One incremental learning step, then predict.
@@ -174,7 +178,8 @@ class Backend:
             )
             raw_df = self._service.fetch_data(symbol)
             return self._predict_and_save(
-                symbol, Session(session.network, session.scaler_params, session.lookback, raw_df, {})
+                symbol, Session(session.network, session.scaler_params, session.lookback, raw_df, {}),
+                params.get("strategies"),
             )
 
     # Fetch fresh OHLCV data and save it to stock_data.xlsx.
@@ -185,6 +190,22 @@ class Backend:
             session.raw_df = self._service.fetch_data(symbol)
             self._save_stock_data(symbol, session.raw_df)
             return {"closes": _closes_to_json(session.raw_df)}
+
+    # ------------------------------------------------------------------ #
+    # Strategies                                                         #
+    # ------------------------------------------------------------------ #
+
+    def strategy_catalog(self, _: Dict) -> Dict:
+        from strategies.mix import default_mix, describe
+        return {"strategies": describe(), "default_mix": default_mix()}
+
+    # Today's signals and the track record of a mix, without changing any forecast.
+    def evaluate_strategies(self, params: Dict) -> Dict:
+        from strategies.mix import evaluate
+
+        symbol  = params["symbol"]
+        session = self._sessions.get(symbol)
+        return evaluate(self._price_history(symbol, session.raw_df if session else None), params["strategies"])
 
     # ------------------------------------------------------------------ #
     # Files                                                              #
@@ -236,11 +257,27 @@ class Backend:
         with self.excel_lock:
             self._exporter.update_stock_data({symbol: {"raw_df": raw_df}})
 
+    # Full price history, fetched once a day, with the latest rows taken from recent_df.
+    def _price_history(self, symbol: str, recent_df=None):
+        import pandas as pd
+
+        columns = ["open", "high", "low", "close", "volume"]
+        today, cached = datetime.now().date(), self._histories.get(symbol)
+        if cached is None or cached[0] != today:
+            cached = (today, self._service.fetch_history(symbol)[columns].dropna())
+            self._histories[symbol] = cached
+        history = cached[1]
+        if recent_df is None:
+            return history
+        recent = recent_df[columns].dropna()
+        return pd.concat([history[history.index < recent.index[0]], recent])
+
     # Predict from the session's data, then make it the live session and save its weights.
-    def _predict_and_save(self, symbol: str, session: Session) -> Dict:
+    def _predict_and_save(self, symbol: str, session: Session, mix: Dict | None) -> Dict:
+        history    = self._price_history(symbol, session.raw_df) if mix else None
         prediction = self._service.predict(
             symbol, session.raw_df, session.network, session.scaler_params,
-            lookback_window=session.lookback,
+            lookback_window=session.lookback, history=history, mix=mix,
         )
         prediction = self._calibrate(symbol, prediction)
         scenarios  = prediction["scenarios"]
@@ -252,6 +289,8 @@ class Backend:
             "best":           scenarios["best_case"]["close"],
             "avg":            scenarios["average_case"]["close"],
             "worst":          scenarios["worst_case"]["close"],
+            "network":        prediction["network_close"],
+            "strategy_score": prediction.get("strategy", {}).get("score"),
         }
         if not all(math.isfinite(summary[k]) for k in ("current_price", "confidence", "best", "avg", "worst")):
             raise ValueError("model produced a non-finite prediction; nothing was saved")
@@ -329,7 +368,8 @@ def main() -> None:
 
     startup = {"check_packages": check_packages, "ensure_files": ensure_files}
     methods = ("train", "predict", "update", "refresh_data", "save_history",
-               "score_inputs", "write_scores", "migrate_scores", "write_predictions")
+               "strategy_catalog", "evaluate_strategies", "score_inputs", "write_scores",
+               "migrate_scores", "write_predictions")
 
     pool = ThreadPoolExecutor(max_workers=_MAX_WORKERS)
     for line in requests:

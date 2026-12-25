@@ -12,6 +12,7 @@ from core.interfaces import IDataFetcher
 from ml.network import NeuralNetwork
 from ml.predictor import StockPredictor
 from ml.trainer import ModelTrainer
+from strategies.mix import blend, current_score
 
 
 # Coordinates data fetching, training, prediction, and adaptive updates for a symbol.
@@ -52,6 +53,7 @@ class StockTradingService:
         return len(df), df, scaler_params
 
     # Fetch fresh sentiment and run the predictor to produce a next-day prediction result dict.
+    # With a price history and a strategy mix, the strategies are blended into the forecast.
     def predict(
         self,
         symbol: str,
@@ -60,6 +62,8 @@ class StockTradingService:
         scaler_params: Dict,
         include_scenarios: bool = True,
         lookback_window: Optional[int] = None,
+        history: Optional[pd.DataFrame] = None,
+        mix: Optional[Dict] = None,
     ) -> Dict:
         lookback  = lookback_window if lookback_window is not None else self.lookback_window
         sentiment = self._fetcher.get_market_sentiment(symbol)
@@ -68,6 +72,10 @@ class StockTradingService:
             lookback, include_scenarios,
         )
         if include_scenarios:
+            result["network_close"] = result["scenarios"]["average_case"]["close"]
+            score = None if history is None else current_score(history, mix)
+            if score is not None:
+                result = blend(result, history, mix, score)
             result["recommendation"] = self._fetcher.get_trading_recommendation(symbol, result)
         return result
 
@@ -89,6 +97,11 @@ class StockTradingService:
         )
         if len(X_recent) > 0:
             network.incremental_update(X_recent, y_recent)
+
+    # Fetch the full daily price history, which the long-term strategies need.
+    def fetch_history(self, symbol: str) -> pd.DataFrame:
+        end_date = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")
+        return self._fetcher.fetch_stock_data(symbol, "1980-01-01", end_date)
 
     # Fetch the last `days` of OHLCV data for symbol from the configured fetcher.
     def fetch_data(self, symbol: str, days: int = 180) -> pd.DataFrame:

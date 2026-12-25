@@ -144,12 +144,9 @@ impl StockTab {
                     theme::sparkline(ui, &closes);
                 });
                 row.widget(|ui| {
-                    range_strip(p, scale).show(ui).on_hover_text(format!(
-                        "Best {}\nAverage {}\nWorst {}",
-                        theme::money(p.best),
-                        theme::money(p.avg),
-                        theme::money(p.worst)
-                    ));
+                    range_strip(p, scale)
+                        .show(ui)
+                        .on_hover_text(explain_range(p));
                 });
                 let change = relative(p, p.avg);
                 let color = if change >= 0.0 {
@@ -242,6 +239,23 @@ fn explain(command: &Command) -> &'static str {
 /// `value` as a fraction above or below the current price.
 fn relative(p: &Prediction, value: f64) -> f64 {
     (value - p.current_price) / p.current_price
+}
+
+fn explain_range(p: &Prediction) -> String {
+    let mut text = format!(
+        "Best {}\nAverage {}\nWorst {}",
+        theme::money(p.best),
+        theme::money(p.avg),
+        theme::money(p.worst)
+    );
+    if let Some(score) = p.strategy_score {
+        text += &format!(
+            "\n\nNeural network alone {}\nStrategies {:+.0}% (−100% sell, +100% buy)",
+            theme::money(p.network),
+            score * 100.0
+        );
+    }
+    text
 }
 
 fn range_strip(p: &Prediction, scale: f64) -> RangeStrip {

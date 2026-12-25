@@ -5,7 +5,10 @@ use std::collections::VecDeque;
 use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime};
 use serde::{Deserialize, Serialize};
 
-use crate::scoring::ScoreReport;
+use crate::{
+    scoring::ScoreReport,
+    strategies::{Book, Catalog, Evaluation},
+};
 
 const MAX_LOG_LINES: usize = 1000;
 
@@ -22,6 +25,10 @@ pub struct Prediction {
     pub best: f64,
     pub avg: f64,
     pub worst: f64,
+    /// The average before the strategies were blended in.
+    pub network: f64,
+    /// Combined strategy signal from -1 (sell) to 1 (buy), if any strategy took part.
+    pub strategy_score: Option<f64>,
 }
 
 /// One archived prediction.
@@ -185,6 +192,10 @@ pub struct State {
     pub last_pull: Option<LastPull>,
     pub dialogs: VecDeque<Dialog>,
     pub score: Option<ScoreReport>,
+    pub catalog: Catalog,
+    pub strategies: Book,
+    /// Signals for the stock open in the strategies tab; `None` while they are computed.
+    pub evaluation: Option<Result<Evaluation, String>>,
 }
 
 impl State {
@@ -197,6 +208,9 @@ impl State {
             last_pull: None,
             dialogs: VecDeque::new(),
             score: None,
+            catalog: Catalog::default(),
+            strategies: Book::default(),
+            evaluation: None,
         }
     }
 
@@ -241,6 +255,8 @@ mod tests {
             best: avg + 1.0,
             avg,
             worst: avg - 1.0,
+            network: avg,
+            strategy_score: None,
         });
         stock
     }
