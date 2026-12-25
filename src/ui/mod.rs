@@ -131,11 +131,10 @@ impl App {
                     "Tracking stops. The trained model and past predictions stay on disk.",
                 ));
                 ui.add_space(8.0);
-                ui.horizontal(|ui| {
+                dialog_buttons(ui, |ui| {
                     let remove = ui.add(theme::primary_button("Remove")).clicked();
                     (remove, ui.button("Cancel").clicked())
                 })
-                .inner
             });
             let (remove, cancel) = modal.inner;
             if remove {
@@ -150,7 +149,7 @@ impl App {
                 ui.heading(&message.title);
                 ui.label(&message.text);
                 ui.add_space(8.0);
-                ui.add(theme::primary_button("OK")).clicked()
+                dialog_buttons(ui, |ui| ui.add(theme::primary_button("OK")).clicked())
             });
             if modal.inner || modal.should_close() {
                 self.dialogs.pop_front();
@@ -166,6 +165,12 @@ fn dialog(id: &str) -> Modal {
             .corner_radius(6)
             .inner_margin(Margin::same(20)),
     )
+}
+
+/// Buttons at the bottom right of a dialog, laid out from the right.
+fn dialog_buttons<R>(ui: &mut Ui, add_buttons: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.horizontal(|ui| theme::right_aligned(ui, add_buttons))
+        .inner
 }
 
 /// Header tab; the selected one is underlined on the header's bottom edge.

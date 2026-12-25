@@ -467,7 +467,7 @@ fn date_marks(input: GridInput) -> Vec<GridMark> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Prediction, Settings};
+    use crate::model::{Learning, Prediction, Settings};
 
     fn number(date: &str) -> f64 {
         day_number(
@@ -513,6 +513,9 @@ mod tests {
             worst: 1.0,
             network: 2.0,
             strategy_score: None,
+            error: 0.01,
+            no_change: 0.01,
+            learning: Learning::LevelledOff,
         });
         let friday = NaiveDate::from_ymd_opt(2026, 5, 1)
             .unwrap()

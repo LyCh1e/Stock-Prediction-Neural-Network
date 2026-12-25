@@ -1,12 +1,12 @@
 # Regression tests for the data and model layers. No network access needed.
 # Run from the project root: python -m unittest discover tests
 
+import json
 import os
 import sys
-import threading
+import tempfile
 import types
 import unittest
-from collections import defaultdict
 from unittest import mock
 
 import numpy as np
@@ -14,12 +14,14 @@ import pandas as pd
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import worker
 from data.fetcher import YahooFinanceFetcher
 from data.indicators import TechnicalIndicators
+from ml.learner import Learner
+from ml.network import NeuralNetwork
 from ml.predictor import StockPredictor
+from ml.scenario_range import apply_range
 from ml.trainer import _FEATURE_COLS, ModelTrainer
-from services.trading_service import StockTradingService
+from storage.model_repository import JsonModelRepository
 
 LOOKBACK = 10
 
@@ -37,35 +39,103 @@ def price_frame(start: float, rows: int = 90) -> pd.DataFrame:
 class InputLayout(unittest.TestCase):
 
     def test_prediction_input_is_laid_out_like_training_input(self):
-        df = price_frame(100)
-        trainer = ModelTrainer()
-        X, _, scaler = trainer.prepare_data(df, LOOKBACK)
+        trainer  = ModelTrainer()
+        features = trainer.features(price_frame(100), LOOKBACK)
+        scaler   = trainer.fit_scaler(features)
+        X = trainer.sequences(features, scaler, LOOKBACK).X
         # The last training window ends one day before the last row.
-        features = df[_FEATURE_COLS].dropna().iloc[:-1]
-        built = StockPredictor(trainer)._build_input(features, scaler, LOOKBACK)
+        built = StockPredictor(trainer)._build_input(features.iloc[:-1], scaler, LOOKBACK)
         np.testing.assert_allclose(built, X[-1:])
 
 
-class ResumeTraining(unittest.TestCase):
+class Network(unittest.TestCase):
 
-    def test_resumed_model_uses_the_scaler_it_was_retrained_with(self):
-        trainer = ModelTrainer()
-        _, _, old_scaler = trainer.prepare_data(price_frame(100), LOOKBACK)
-        fetcher = mock.Mock()
-        fetcher.fetch_stock_data.return_value = price_frame(300)
-        _, _, new_scaler = trainer.prepare_data(price_frame(300), LOOKBACK)
+    def test_gradients_match_the_loss_at_any_depth(self):
+        rng = np.random.default_rng(0)
+        X, y = rng.normal(size=(6, 4)), rng.normal(size=(6, 5))
+        for hidden in ((7,), (6, 5), (5, 4, 3)):
+            network = NeuralNetwork(4, hidden)
+            network.weights[-1] = rng.normal(size=network.weights[-1].shape)
+            # With biases at zero, inactive nodes would sit exactly on the kink of the ReLU.
+            network.biases = [rng.normal(size=b.shape) for b in network.biases]
+            loss = lambda: np.sum((network.predict(X) - y) ** 2) / len(X)
+            with mock.patch.object(network, "_adam") as adam:
+                network.train_step(X, y)
+            for parameter, gradient in zip(network._parameters(), adam.call_args.args[0]):
+                old = parameter[0, 0]
+                parameter[0, 0] = old + 1e-6; up = loss()
+                parameter[0, 0] = old - 1e-6; down = loss()
+                parameter[0, 0] = old
+                self.assertAlmostEqual(gradient[0, 0], (up - down) / 2e-6, places=5)
 
-        backend = worker.Backend.__new__(worker.Backend)
-        backend._channel      = mock.Mock()
-        backend._service      = StockTradingService(fetcher, trainer, StockPredictor(trainer))
-        backend._models       = mock.Mock(**{"restore_weights.return_value": old_scaler})
-        backend._history      = mock.Mock(**{"load.return_value": []})
-        backend._exporter     = mock.Mock()
-        backend._symbol_locks = defaultdict(threading.Lock)
-        backend.excel_lock    = threading.Lock()
-        with mock.patch.object(backend, "_predict_and_save", return_value={}) as save:
-            backend.train({"symbol": "TEST", "lookback": LOOKBACK, "epochs": 20})
-        self.assertEqual(save.call_args.args[1].scaler_params, new_scaler)
+    def test_saved_weights_are_restored_only_into_the_same_shape(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "models.json")
+            models, network = JsonModelRepository(path), NeuralNetwork(4, (6, 5))
+            network.weights[-1] += 1
+            models.save("TEST", network, {"scaler": 1})
+            other = NeuralNetwork(4, (6, 5))
+            X = np.ones((1, 4))
+            self.assertEqual(models.restore_weights("TEST", other), {"scaler": 1})
+            np.testing.assert_allclose(other.predict(X), network.predict(X))
+            self.assertIsNone(models.restore_weights("TEST", NeuralNetwork(4, (6,))))
+            # A file from before the network had adjustable layers.
+            with open(path, "w") as fh:
+                json.dump({"TEST": {"input_size": 4, "hidden_size": 6, "W1": [], "scaler_params": {}}}, fh)
+            self.assertIsNone(models.restore_weights("TEST", other))
+
+
+class Learning(unittest.TestCase):
+
+    def test_an_untrained_network_forecasts_no_change(self):
+        learner = Learner(LOOKBACK)
+        learner.learn(price_frame(100, 200), 20, target=1.0)
+        self.assertEqual(learner.state, "reached")
+        self.assertAlmostEqual(learner.error, learner.no_change)
+
+    def test_training_stops_when_it_no_longer_helps(self):
+        learner = Learner(LOOKBACK)
+        learner.learn(price_frame(100, 200), 40, target=0.0)
+        self.assertEqual(learner.state, "levelled_off")
+
+    def test_learns_a_pattern_that_can_be_learned(self):
+        # Prices go up 2% and down 2% in turn: far off without learning, easy with it.
+        rows  = 400
+        close = 100 * np.exp(np.cumsum(np.where(np.arange(rows) % 2, 0.02, -0.02)))
+        df = pd.DataFrame({
+            "open": close, "high": close, "low": close, "close": close, "volume": 1_000_000.0,
+        }, index=pd.bdate_range("2024-01-01", periods=rows, name="date"))
+        learner = Learner(LOOKBACK)
+        learner.learn(TechnicalIndicators.calculate(df, min_window=5), 200, target=0.005)
+        self.assertEqual(learner.state, "reached")
+        self.assertGreater(learner.no_change, 0.015)
+        self.assertLessEqual(learner.error, 0.005)
+
+    def test_the_measuring_days_do_not_influence_the_weights(self):
+        def trained(change_last_day):
+            np.random.seed(0)
+            df = price_frame(100, 200)[["open", "high", "low", "close", "volume"]]
+            if change_last_day:
+                df.loc[df.index[-1], ["open", "high", "low", "close"]] *= 1.05
+            learner = Learner(LOOKBACK)
+            learner.learn(TechnicalIndicators.calculate(df, min_window=5), 60, target=0.0)
+            return learner
+        a, b = trained(False), trained(True)
+        np.testing.assert_array_equal(a.network.weights[0], b.network.weights[0])
+        self.assertNotEqual(a.error, b.error)
+
+
+class Range(unittest.TestCase):
+
+    def test_best_and_worst_are_the_target_away_from_the_forecast(self):
+        case = lambda: {"open": 99.0, "high": 102.0, "low": 98.0, "close": 100.0, "target_price": 100.0}
+        prediction = {"current_price": 100.0,
+                      "scenarios": {f"{n}_case": case() for n in ("best", "average", "worst")}}
+        for width, best, worst in ((0.0, 100, 100), (0.01, 101, 99), (1.0, 200, 0)):
+            result = apply_range(prediction, width)["scenarios"]
+            self.assertAlmostEqual(result["best_case"]["close"], best)
+            self.assertAlmostEqual(result["worst_case"]["close"], worst)
+        self.assertEqual(prediction["scenarios"]["best_case"]["close"], 100.0)
 
 
 class Indicators(unittest.TestCase):

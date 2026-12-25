@@ -1,138 +1,80 @@
-# Responsible for data preparation and the training loop.
-# Turns a raw OHLCV DataFrame into normalised sequences and runs gradient descent on a NeuralNetwork.
+# Responsible for data preparation: turns OHLCV history into normalised sequences and back.
+# The network learns the change from one day to the next, not the price itself: prices drift
+# out of the range a model was trained on, daily changes do not.
 
 from __future__ import annotations
 
-from typing import Dict, List, Tuple
+from typing import Dict, NamedTuple
 
 import numpy as np
 import pandas as pd
 
 from data.indicators import ensure_indicators
-from ml.network import NeuralNetwork
 
 _FEATURE_COLS = [
     "open", "high", "low", "close", "volume",
     "sma_20", "rsi", "volume_ratio", "volatility",
     "macd", "macd_signal", "momentum",
 ]
+_OUTPUT_COLS = _FEATURE_COLS[:5]
 
 
-# Stateless helper — prepares sequences and runs training epochs; no state of its own.
+# One row per day that can be forecast.
+class Sequences(NamedTuple):
+    X:      np.ndarray   # the normalised days before it, flattened day by day
+    y:      np.ndarray   # its normalised change of open, high, low, close, volume
+    last:   np.ndarray   # values of the day before
+    actual: np.ndarray   # its own values
+
+
+# Stateless helper, also used for inference.
 class ModelTrainer:
 
-    # ------------------------------------------------------------------ #
-    # Data preparation                                                   #
-    # ------------------------------------------------------------------ #
+    # Feature rows of df without gaps.
+    def features(self, df: pd.DataFrame, lookback_window: int) -> pd.DataFrame:
+        return ensure_indicators(df, lookback_window)[_FEATURE_COLS].dropna()
 
-    # Normalise df and build sliding-window sequences; returns X, y, and per-feature scaler_params.
-    def prepare_data(
-        self,
-        df: pd.DataFrame,
-        lookback_window: int,
-    ) -> Tuple[np.ndarray, np.ndarray, Dict]:
-        df = ensure_indicators(df, lookback_window)
-        df_feat = df[_FEATURE_COLS].copy().dropna()
+    # Mean and spread per feature, and spread of the daily changes, from the given rows only.
+    def fit_scaler(self, features: pd.DataFrame) -> Dict:
+        changes = self._changes(features.to_numpy(float)[:, :5])
+        return {
+            **{
+                col: {"mean": float(features[col].mean()), "std": float(features[col].std(ddof=0)) + 1e-8}
+                for col in _FEATURE_COLS
+            },
+            "change": {col: float(changes[:, i].std()) + 1e-8 for i, col in enumerate(_OUTPUT_COLS)},
+        }
 
-        if len(df_feat) < lookback_window + 1:
-            raise ValueError(
-                f"Insufficient data. Need at least {lookback_window + 1} days, "
-                f"got {len(df_feat)}"
-            )
+    def sequences(self, features: pd.DataFrame, scaler_params: Dict, lookback_window: int) -> Sequences:
+        normalised = self._normalise_with_params(features, scaler_params)
+        values     = features.to_numpy(float)[:, :5]
+        days       = range(lookback_window, len(features))
+        return Sequences(
+            X      = np.array([normalised[i - lookback_window : i].ravel() for i in days]),
+            y      = self._changes(values)[lookback_window - 1:] / self._change_scale(scaler_params),
+            last   = values[lookback_window - 1 : -1],
+            actual = values[lookback_window:],
+        )
 
-        normalized, scaler_params = self._normalise(df_feat)
-        X, y = self._make_sequences(normalized, lookback_window)
-        return X, y, scaler_params
-
-    # Convert normalised OHLCV predictions back to original price scale using stored mean/std.
-    def denormalize(
-        self,
-        predictions_norm: np.ndarray,
-        scaler_params: Dict,
-    ) -> np.ndarray:
-        output_cols = ["open", "high", "low", "close", "volume"]
-        result = np.zeros_like(predictions_norm)
-        for i, col in enumerate(output_cols):
-            if col in scaler_params:
-                mean = scaler_params[col]["mean"]
-                std  = scaler_params[col]["std"]
-                result[:, i] = predictions_norm[:, i] * std + mean
-        return result
-
-    # ------------------------------------------------------------------ #
-    # Training loop                                                      #
-    # ------------------------------------------------------------------ #
-
-    # Run epochs forward+backward passes on network, logging loss every 20 epochs.
-    def train(
-        self,
-        network: NeuralNetwork,
-        X: np.ndarray,
-        y: np.ndarray,
-        epochs: int = 200,
-    ) -> None:
-        for _ in range(epochs):
-            network.train_step(X, y)
-
-    # ------------------------------------------------------------------ #
-    # Recent-data extraction for adaptive updates                        #
-    # ------------------------------------------------------------------ #
-
-    # Return the last n sequences from df using existing scaler_params, for incremental updates.
-    def recent_sequences(
-        self,
-        df: pd.DataFrame,
-        lookback_window: int,
-        scaler_params: Dict,
-        n: int = 3,
-    ) -> Tuple[np.ndarray, np.ndarray]:
-        df = ensure_indicators(df, lookback_window)
-        df_feat = df[_FEATURE_COLS].copy().dropna()
-        normalized = self._normalise_with_params(df_feat, scaler_params)
-        X, y = self._make_sequences(normalized, lookback_window)
-        if len(X) > n:
-            return X[-n:], y[-n:]
-        return X, y
+    # Turn network output into open, high, low, close and volume, given the day before.
+    def denormalize(self, output: np.ndarray, scaler_params: Dict, last: np.ndarray) -> np.ndarray:
+        return last * (1 + output * self._change_scale(scaler_params))
 
     # ------------------------------------------------------------------ #
     # Private helpers                                                    #
     # ------------------------------------------------------------------ #
 
-    # Z-score normalise all feature columns; return the stacked array and per-column mean/std.
+    # Relative change from each row to the next.
     @staticmethod
-    def _normalise(df_feat: pd.DataFrame) -> Tuple[np.ndarray, Dict]:
-        cols         = list(df_feat.columns)
-        normalized   = []
-        scaler_params: Dict = {}
-        for col in cols:
-            values = np.asarray(df_feat[col].values).reshape(-1, 1)
-            mean   = float(np.mean(values))
-            std    = float(np.std(values)) + 1e-8
-            scaler_params[col] = {"mean": mean, "std": std}
-            normalized.append((values - mean) / std)
-        return np.hstack(normalized), scaler_params
+    def _changes(values: np.ndarray) -> np.ndarray:
+        return values[1:] / np.maximum(values[:-1], 1e-8) - 1 if len(values) > 1 else values[1:]
 
-    # Normalise df_feat using pre-computed scaler_params (for inference/adaptive updates).
     @staticmethod
-    def _normalise_with_params(df_feat: pd.DataFrame, scaler_params: Dict) -> np.ndarray:
-        normalized = []
-        for col in df_feat.columns:
-            values = np.asarray(df_feat[col].values).reshape(-1, 1)
-            if col in scaler_params:
-                mean = scaler_params[col]["mean"]
-                std  = scaler_params[col]["std"]
-                normalized.append((values - mean) / std)
-            else:
-                normalized.append((values - np.mean(values)) / (np.std(values) + 1e-8))
-        return np.hstack(normalized)
+    def _change_scale(scaler_params: Dict) -> np.ndarray:
+        return np.array([scaler_params["change"][col] for col in _OUTPUT_COLS])
 
-    # Slide a window over combined to produce X (flattened windows) and y (next-day OHLCV).
     @staticmethod
-    def _make_sequences(
-        combined: np.ndarray, lookback_window: int
-    ) -> Tuple[np.ndarray, np.ndarray]:
-        X, y = [], []
-        for i in range(len(combined) - lookback_window):
-            X.append(combined[i : i + lookback_window].flatten())
-            y.append(combined[i + lookback_window, :5])
-        return np.array(X), np.array(y)
+    def _normalise_with_params(features: pd.DataFrame, scaler_params: Dict) -> np.ndarray:
+        mean = np.array([scaler_params[col]["mean"] for col in _FEATURE_COLS])
+        std  = np.array([scaler_params[col]["std"]  for col in _FEATURE_COLS])
+        return (features[_FEATURE_COLS].to_numpy(float) - mean) / std

@@ -50,12 +50,14 @@ The app starts Python itself: a `.venv` in the project directory if there is one
 
 ## System Architecture
 
+More detail, with diagrams: [architecture](docs/architecture.md), [neural network](docs/neural-network.md) and [possible improvements](docs/improvements.md).
+
 Two processes. The Rust app starts the Python worker and talks to it over stdin/stdout, one JSON object per line (the protocol is described at the top of `worker.py`).
 
 | Rust (`src/`) | Python (`worker.py` and packages) |
 |---|---|
 | Window, charts, dialogs | Yahoo Finance fetching, technical indicators |
-| Job queue: one job at a time per symbol | Neural network, training, prediction, calibration |
+| Job queue: one job at a time per symbol | Neural network, training, prediction |
 | Schedules for updates, predictions, data and exports | Reading and writing the xlsx, csv and model files |
 | Accuracy scoring, tracked symbols, startup checks | |
 
@@ -78,10 +80,11 @@ worker.py        - Request loop and data/ML operations
 core/interfaces.py             - Abstract base classes for the fetcher and repositories
 data/fetcher.py                - Yahoo Finance data fetcher
 data/indicators.py             - Technical indicators
-ml/network.py                  - Two-layer neural network
-ml/trainer.py                  - Data preparation and training loop
+ml/network.py                  - Neural network with adjustable layers
+ml/trainer.py                  - Data preparation
+ml/learner.py                  - Trains towards the target and measures the error
 ml/predictor.py                - Prediction and scenario generation
-ml/calibration.py              - Band calibration from historical errors
+ml/scenario_range.py           - Best and worst case at the target distance
 strategies/catalog.py          - The trading strategies and their signals
 strategies/mix.py              - Combining strategies and blending them into forecasts
 services/trading_service.py    - Data + ML orchestration for one symbol
@@ -92,17 +95,36 @@ assets/fonts/    - IBM Plex Sans (SIL Open Font License)
 
 ### Neural Network (`ml/network.py`)
 
-`NeuralNetwork` — custom two-layer network (ReLU hidden, linear output):
-
 ```
-Input Layer  (lookback_window × 12 features)
+Input Layer   (lookback × 12 features)
       ↓
-Hidden Layer (30 neurons, ReLU + Monte Carlo noise at inference)
+Hidden Layers (1 to 4, with 4 to 256 nodes each; 1 × 30 by default, ReLU)
       ↓
-Output Layer (5 outputs: Open, High, Low, Close, Volume)
+Output Layer  (change of Open, High, Low, Close and Volume to the next day)
 ```
 
-Training uses He initialisation, MSE loss, and an adaptive learning rate that halves when gradient variance is high.
+The network learns the change from one day to the next on the last 750 trading days (about three years), using the Adam optimiser and mean squared error. Untrained, it forecasts no change.
+
+### Training Towards a Target (`ml/learner.py`)
+
+The target (±0.50% by default) says how close to the real price the forecast should get. Two groups of 20 days are kept out of training: the older one decides which weights to keep, the latest one measures the error the app shows. Training goes on until the error is within the target on both, or until it has stopped improving. It starts again when a new trading day arrives.
+
+**What to expect:** on 1,800 past forecasts of the six tracked stocks, the network was off by 1.51% on average, and assuming no change by 1.48%. Of the network's forecasts, 26% landed within 0.5% of the real price. No stock got its average error down to 0.5%. A tighter target does not make the forecast itself more accurate.
+
+**Network size** was not the bottleneck. In a test on 48 periods the average error on unseen days was:
+
+| Hidden layers | Error |
+|---|---|
+| 30 | 1.57% |
+| 64 | 1.58% |
+| 256 | 1.57% |
+| 64, 32 | 1.59% |
+| 128, 64 | 1.58% |
+| 128, 64, 32 | 1.58% |
+| 64, 32, 16, 8 | 1.59% |
+| Assuming no change | 1.54% |
+
+What did matter was learning daily changes instead of prices, and three years of data instead of six months: the previous network was off by 3.7% in an earlier test.
 
 **12 features per time step:**
 1. Open
@@ -136,9 +158,9 @@ Letter grades: A+ (≥93) → F (<20). Scores update automatically after every p
 ### Job Flow
 
 ```
-train             restore weights if saved (then ~20% of the epochs), rescale to current
-                  prices, train, predict, save
-predict / update  fetch (update also learns from the latest days), predict, save the model
+train             restore weights if saved, train towards the target, predict, save
+predict           fetch, predict
+update            fetch, train on if a new day or target makes it worthwhile, predict, save
                   the previous prediction is archived in the history by the Rust app
 ```
 
@@ -158,7 +180,7 @@ A prediction that is not a finite number is rejected, so a diverged model never 
 |------|---------|
 | `stock_models.json` | Network weights and scaler params per symbol |
 | `stock_models_history.csv` | Prediction log (Symbol, Date, Avg, Best, Worst) — up to 5 most recent entries per symbol |
-| `tracked_symbols.json` | Tracked symbols with lookback and epoch settings |
+| `tracked_symbols.json` | Tracked symbols with their model settings |
 | `strategies.json` | Strategy mixes: the shared one and those of single stocks (created on the first change) |
 
 ### Market Status Indicator
@@ -183,7 +205,7 @@ The header shows the current US market session based on Eastern time:
 2. Enter a stock symbol (e.g. AAPL) and click "Add and train"
 3. Watch training progress under Activity
 4. Select a stock for its chart and score; hold Ctrl or Shift to select several
-5. Open "Model settings" to adjust lookback and epochs per stock
+5. Open "Model settings" to set the target accuracy, network size, lookback and epochs per stock
 
 ### Buttons
 
@@ -203,7 +225,7 @@ The header shows the current US market session based on Eastern time:
 *Per-stock chart popup with actual price history and best/average/worst case forecast bands*
 
 ![Model settings](figures/edit_model.png)
-*Model settings tab for adjusting lookback and epoch settings per stock*
+*Model settings tab with the target accuracy and network size of a stock*
 
 ### Strategies
 
@@ -236,24 +258,22 @@ The rules and evidence come from the [Arcane-Index](https://github.com/LyCh1e/Ar
 
 How a forecast is blended: a unanimous signal expects a move of half the stock's typical daily move (20-day volatility), and no signal expects no change. The forecast is the weighted average of that price and the network's. The assumption of half a daily move is not from the research.
 
-**What to expect:** in a test on 300 past days of the six tracked stocks, the average next-day error was 3.7% for the network, 2.3% for the default 50% mix, 1.7% for the strategies alone and 1.5% when simply assuming no change. The mix is closer mainly because it stays near today's price; it got the direction right 54% of the time against 53% for the network. "Past 10 years" excludes trading costs.
+**What to expect:** on the 1,800 past forecasts described above, the average error was 1.51% for the network, 1.50% for the default 50% mix, 1.55% for the strategies alone and 1.48% when simply assuming no change. The direction was right 53% of the time for the network, 50% for the mix and 49% for the strategies. "Past 10 years" excludes trading costs.
 
 ### Scenario Generation
 
-Three scenarios are derived from the base prediction by applying volatility multipliers shaped by:
-- Current RSI and MACD readings
-- Market sentiment score
-- Recent price volatility
-- Model confidence
+The average case is the forecast. The best and worst case lie the target percentage above and below it, so ±1.00% on a forecast of $200 gives $198 to $202. A narrow range contains the real price less often, which lowers the within-range part of the accuracy score.
 
 ## Key Parameters
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `lookback_window` | 10 | Historical days used as input to the network |
-| `hidden_size` | 30 | Neurons in the hidden layer |
-| `learning_rate` | 0.001 | Initial LR; halved when gradient variance is high |
-| `epochs` | 200 | Training iterations (full train); ~20% for resume |
+| `target` | 0.5 | Error to train towards and half the width of the range, in percent (0 to 100) |
+| `lookback` | 10 | Historical days used as input to the network |
+| `layers` | 1 | Hidden layers |
+| `nodes` | 30 | Nodes in each hidden layer |
+| `epochs` | 200 | Training iterations without improvement before it stops |
+| `learning_rate` | 0.0001 | Step size of the Adam optimiser |
 | `input_features` | 12 | Features per time step |
 | `outputs` | 5 | Predicted values (OHLCV) |
 
@@ -293,7 +313,7 @@ cargo test
 
 **Weights not loading on startup:**
 - `stock_models.json` is created after the first successful training run
-- If the saved `input_size` doesn't match the current feature count (e.g. after a feature set change), the model logs a warning and retrains from scratch
+- A model whose lookback, layers or nodes have changed is trained from scratch, as are models saved before version 1.1
 
 **"Refresh prices" fails:**
 - If `stock_data.xlsx` is corrupt or empty, it will be automatically recreated from the current in-memory data

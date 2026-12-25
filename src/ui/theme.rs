@@ -3,11 +3,13 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Align, Button, Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily,
-    FontId, Layout, Margin, Rect, Response, RichText, Sense, Stroke, Style, TextStyle, Ui, Vec2,
-    WidgetText, pos2, vec2,
+    self, Align, Button, Color32, Context, CornerRadius, DragValue, FontData, FontDefinitions,
+    FontFamily, FontId, Layout, Margin, Rect, Response, RichText, Sense, Stroke, Style, TextStyle,
+    Ui, Vec2, WidgetText, pos2, vec2,
 };
 use egui_extras::{Column, TableBuilder, TableRow};
+
+use crate::model::{Learning, Prediction};
 
 pub const PETROL: Color32 = Color32::from_rgb(0x0b, 0x4f, 0x5c);
 pub const INK: Color32 = Color32::from_rgb(0x16, 0x23, 0x2b);
@@ -311,8 +313,39 @@ pub fn dot(ui: &mut Ui, color: Color32) {
 }
 
 /// Lay out `add_contents` from the right edge of the current row.
-pub fn right_aligned(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
-    ui.with_layout(Layout::right_to_left(Align::Center), add_contents);
+pub fn right_aligned<R>(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.with_layout(Layout::right_to_left(Align::Center), add_contents)
+        .inner
+}
+
+pub const TARGET_MEANING: &str = "How close to the real price the forecast should get. \
+     The model trains until its error is this small or stops shrinking, \
+     and the range reaches this far above and below the forecast.";
+
+/// Text field for a target error in percent.
+pub fn target_field(target: &mut f64) -> DragValue<'_> {
+    DragValue::new(target)
+        .range(0.0..=100.0)
+        .speed(0.01)
+        .fixed_decimals(2)
+        .prefix("±")
+        .suffix("%")
+}
+
+/// How the error of a model compares with its target, in words.
+pub fn explain_error(p: &Prediction, target: f64) -> String {
+    let outcome = match p.learning {
+        Learning::Improving => "It is still improving and trains on with the next update.",
+        Learning::Reached => "The target is reached.",
+        Learning::LevelledOff => "More training no longer helps. It tries again with new prices.",
+    };
+    format!(
+        "On recent days it had not learned from, the network was off by {:.2}% on average. \
+         The target is {target:.2}%.\n{outcome}\n\n\
+         Assuming the price stays the same was off by {:.2}%.",
+        p.error * 100.0,
+        p.no_change * 100.0
+    )
 }
 
 pub fn money(value: f64) -> String {

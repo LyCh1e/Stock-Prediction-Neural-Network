@@ -29,6 +29,21 @@ pub struct Prediction {
     pub network: f64,
     /// Combined strategy signal from -1 (sell) to 1 (buy), if any strategy took part.
     pub strategy_score: Option<f64>,
+    /// How far the network was off on recent days it had not learned from, as a fraction.
+    pub error: f64,
+    /// The same when simply assuming that the price stays as it is.
+    pub no_change: f64,
+    pub learning: Learning,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Learning {
+    /// Still improving; the next update trains on.
+    Improving,
+    Reached,
+    /// More training no longer helps.
+    LevelledOff,
 }
 
 /// One archived prediction.
@@ -46,6 +61,14 @@ pub struct Settings {
     pub lookback: u32,
     #[serde(default = "default_epochs")]
     pub epochs: u32,
+    /// The error to train towards, and the width of the range on either side, in percent.
+    #[serde(default = "default_target")]
+    pub target: f64,
+    /// Hidden layers of the network, and the nodes in each.
+    #[serde(default = "default_layers")]
+    pub layers: u32,
+    #[serde(default = "default_nodes")]
+    pub nodes: u32,
 }
 
 fn default_lookback() -> u32 {
@@ -56,11 +79,26 @@ fn default_epochs() -> u32 {
     200
 }
 
+fn default_target() -> f64 {
+    0.5
+}
+
+fn default_layers() -> u32 {
+    1
+}
+
+fn default_nodes() -> u32 {
+    30
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
             lookback: default_lookback(),
             epochs: default_epochs(),
+            target: default_target(),
+            layers: default_layers(),
+            nodes: default_nodes(),
         }
     }
 }
@@ -100,10 +138,9 @@ impl Stock {
         let Some(p) = &self.prediction else {
             return false;
         };
-        if [p.avg, p.best, p.worst]
-            .iter()
-            .any(|v| !v.is_finite() || *v <= 0.0)
-        {
+        // The worst case is zero with a target of 100%.
+        let valid = |v: f64| v.is_finite() && v >= 0.0;
+        if p.avg <= 0.0 || ![p.avg, p.best, p.worst].into_iter().all(valid) {
             return false;
         }
         let entry = HistoryEntry {
@@ -257,6 +294,9 @@ mod tests {
             worst: avg - 1.0,
             network: avg,
             strategy_score: None,
+            error: 0.01,
+            no_change: 0.01,
+            learning: Learning::LevelledOff,
         });
         stock
     }
@@ -278,5 +318,7 @@ mod tests {
         assert!(!Stock::new("SPY".into(), Settings::default()).archive_prediction(at(4, 9)));
         assert!(!stock_with_prediction(f64::NAN).archive_prediction(at(4, 9)));
         assert!(!stock_with_prediction(0.5).archive_prediction(at(4, 9))); // worst < 0
+        // A target of 100% puts the worst case at zero.
+        assert!(stock_with_prediction(1.0).archive_prediction(at(4, 9)));
     }
 }

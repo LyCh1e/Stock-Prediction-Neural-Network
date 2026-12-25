@@ -40,7 +40,7 @@ class CsvHistoryRepository(IHistoryRepository):
                 continue
             if not (math.isfinite(avg) and math.isfinite(best) and math.isfinite(worst)):
                 continue
-            if avg <= 0 or best <= 0 or worst <= 0:
+            if avg <= 0 or best <= 0 or worst < 0:
                 continue
             dt = p["date"]
             rows.append({
@@ -91,7 +91,7 @@ class CsvHistoryRepository(IHistoryRepository):
                     continue
                 if not (math.isfinite(avg) and math.isfinite(best) and math.isfinite(worst)):
                     continue
-                if avg <= 0 or best <= 0 or worst <= 0:
+                if avg <= 0 or best <= 0 or worst < 0:
                     continue
                 try:
                     dt = datetime.strptime(str(row["Date"]), "%Y-%m-%d %H:%M:%S")
